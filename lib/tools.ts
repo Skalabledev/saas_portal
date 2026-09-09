@@ -37,9 +37,8 @@ const CATALOGUE: ToolSpec[] = [
     description:
       "Client records, follow-ups and the relance pipeline. The book of record for who owes what and when they were last chased.",
     envVar: "TOOL_CLIENTS_URL",
-    // No deployed host recorded in this repo yet. Set TOOL_CLIENTS_URL to
-    // switch the card from planned to live -- no code change needed.
-    defaultUrl: null,
+    // client-manager-web.service, fronted by nginx on the same box as this app.
+    defaultUrl: "https://clients.skalable.fr",
   },
   {
     id: "communication",

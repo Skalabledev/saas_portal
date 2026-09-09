@@ -50,11 +50,11 @@ variable and a default:
 
 ```ts
 {
-  id: "clients",            // also the /go/clients short link -- keep it stable
-  name: "Clients",
-  kind: "CRM",              // mono eyebrow on the card
+  id: "formations",         // also the /go/formations short link -- keep it stable
+  name: "Formations",
+  kind: "Training",         // mono eyebrow on the card
   description: "...",
-  envVar: "TOOL_CLIENTS_URL",
+  envVar: "TOOL_FORMATIONS_URL",
   defaultUrl: null,         // null => renders greyed, as "planned"
 }
 ```

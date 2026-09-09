@@ -40,7 +40,7 @@ SESSION_COOKIE_DOMAIN=.skalable.fr
 
 # Tool destinations. Empty means "not deployed yet": the card still renders,
 # greyed and unlinked. Filling one in is the whole job of adding a tool.
-TOOL_CLIENTS_URL=
+TOOL_CLIENTS_URL=https://clients.skalable.fr
 TOOL_COMMUNICATION_URL=https://comm.skalable.fr
 TOOL_VITRINE_URL=https://skalable.fr
 ENVEOF
