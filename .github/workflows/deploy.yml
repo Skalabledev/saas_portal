@@ -41,6 +41,12 @@ jobs:
       - name: Lint
         run: npx eslint
 
+      # The portal redirects visitors to other origins by design, so the
+      # allowlist that decides which ones is the one piece of logic that must
+      # never regress quietly. Cheap to run, and it has already caught one bug.
+      - name: Test return-URL allowlist
+        run: npx tsx scripts/test-return-url.ts
+
       - name: Build
         run: npm run build
 
