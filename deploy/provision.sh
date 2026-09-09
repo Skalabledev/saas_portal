@@ -79,9 +79,13 @@ echo "==> nginx site"
 # Only install once the certificate exists. nginx-saas.conf references
 # /etc/letsencrypt/live/<domain>/, so installing it early makes `nginx -t` fail,
 # and a failed reload would take skalable.fr and comm.skalable.fr down too.
+#
+# The existence test must run through sudo: /etc/letsencrypt/live is 0700
+# root:root, so a plain `[ -d ... ]` as ubuntu is false even when the
+# certificate is right there -- which silently skips this step forever.
 if [ -z "${DOMAIN}" ]; then
   echo "    DOMAIN not set, skipping"
-elif [ ! -d "/etc/letsencrypt/live/${DOMAIN}" ]; then
+elif ! sudo test -d "/etc/letsencrypt/live/${DOMAIN}"; then
   echo "    no certificate for ${DOMAIN} yet, skipping -- see README.md, 'TLS ordering'"
 else
   sed "s/__DOMAIN__/${DOMAIN}/g" "$(dirname "$0")/nginx-saas.conf" \
