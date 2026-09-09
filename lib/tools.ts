@@ -60,9 +60,20 @@ const CATALOGUE: ToolSpec[] = [
   },
 ];
 
-/** Only absolute http(s) URLs are accepted, so a typo'd env var fails loudly. */
+/**
+ * Only absolute http(s) URLs are accepted, so a typo'd env var fails loudly.
+ *
+ * An env var that is *present but empty* means "this tool is off" and wins over
+ * the built-in default -- that is the documented kill switch for a tool that is
+ * down, and the only way to retire one without a deploy. It is distinct from an
+ * *absent* var, which means "no opinion, use the default". `|| defaultUrl`
+ * cannot tell those apart, because an empty string is falsy.
+ */
 function resolveUrl(spec: ToolSpec): string | null {
-  const raw = process.env[spec.envVar]?.trim() || spec.defaultUrl;
+  const raw =
+    spec.envVar in process.env
+      ? (process.env[spec.envVar] ?? "").trim()
+      : spec.defaultUrl;
   if (!raw) return null;
 
   try {

@@ -73,21 +73,53 @@ sudo systemctl restart saas-web
 
 ## Sharing the session
 
-Right now each tool keeps its own login, and the launcher says so on the page.
-Two pieces are already in place for changing that:
+This portal is the front door for the whole estate: sign in here once and the
+tools let you in. Three pieces make that work.
 
 1. The cookie is named `skalable_session`, not after this app.
 2. `SESSION_COOKIE_DOMAIN=.skalable.fr` makes it visible to every subtool.
+3. Each tool carries a verifier for this app's token and trusts it when
+   `PORTAL_AUTH_SECRET` matches this app's `AUTH_SECRET`.
 
-Setting that domain is harmless on its own — a tool only acts on the cookie once
-it is taught to read it. To make `comm.skalable.fr` accept a portal session, it
-would need the **same `AUTH_SECRET`** and a check for `skalable_session`
-alongside its own `comm_session`. That is a change to the communication app and
-has not been made; the token format is already identical, so it is a small one.
+**The shared secret is the whole trust model.** The cookie is only a signed
+claim; a tool that reads it without checking the signature against the same
+secret trusts anything a browser sends. A tool with no secret configured leaves
+single sign-on off and falls back to its own login, which is what makes the tool
+side safe to deploy before the config lands.
 
-Do not skip the shared-secret part. The cookie is only a signed claim — a tool
-that trusts it without verifying the signature against the same secret trusts
-anything a browser sends.
+### What a visitor experiences
+
+```
+GET https://comm.skalable.fr/compose        no session
+  → https://saas.skalable.fr/login?next=https://comm.skalable.fr/compose?sso=1
+     sign in (or, if already signed in, no form at all)
+  → https://comm.skalable.fr/compose?sso=1  cookie accepted
+  → https://comm.skalable.fr/compose        marker stripped
+```
+
+The `?next=` is why `lib/return-url.ts` exists: this host's job is redirecting
+people elsewhere, so the allowlist is what stops it being an open redirect. Only
+origins in the tool registry are accepted. `scripts/test-return-url.ts` pins that.
+
+The `sso=1` marker breaks loops. If a tool bounces a visitor here and still does
+not accept the session when they return — nearly always a `PORTAL_AUTH_SECRET`
+that does not match — the tool sees the marker and stops, falling through to its
+own login rather than ping-ponging between two hosts forever.
+
+### Changing the token format
+
+Both tools carry their own copy of the verifier, in their own repositories, so a
+change to `lib/auth.ts` does **not** fail their tests. It fails in production, as
+"signing in stopped letting me into anything". `scripts/test-session-format.ts`
+guards the format from this side and runs in CI; if it fails, update the
+verifiers in Communication and the Client manager and roll all three together.
+
+### What sign-out does
+
+Signing out here clears `skalable_session` for every `*.skalable.fr` host, so it
+ends portal-granted access everywhere. It does **not** clear a session someone
+created through a tool's own break-glass login — those cookies belong to the
+tool. The launcher says so on the page.
 
 ## Deployment
 

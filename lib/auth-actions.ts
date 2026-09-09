@@ -10,6 +10,7 @@ import {
   sessionCookieOptions,
   verifySessionToken,
 } from "@/lib/auth";
+import { resolveReturnUrl } from "@/lib/return-url";
 
 // Per-process, in-memory throttle. Next may run several workers, so this is a
 // speed bump rather than a guarantee -- enough to make online guessing of a
@@ -34,11 +35,11 @@ export async function login(formData: FormData) {
   const password = String(formData.get("password") ?? "");
   const next = String(formData.get("next") ?? "");
 
-  // Only allow same-site relative paths back, so ?next= cannot be used as an
-  // open redirect to an attacker's host. This matters more here than in a
-  // single-purpose tool: the portal's whole job is sending people elsewhere,
-  // so a permissive ?next= would read as a feature rather than a bug.
-  const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  // Same-site paths, plus absolute URLs at origins the tool registry knows --
+  // the tools redirect here when a visitor arrives without a session, and have
+  // to be able to say where to send them back to. Everything else collapses to
+  // the launcher; see lib/return-url.ts for why the check is on whole origins.
+  const safeNext = resolveReturnUrl(next);
 
   if (throttled("login")) {
     redirect(`/login?error=throttled${next ? `&next=${encodeURIComponent(next)}` : ""}`);

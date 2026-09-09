@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 
 import { login } from "@/lib/auth-actions";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
+import { resolveReturnUrl, toolForReturnUrl } from "@/lib/return-url";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
@@ -18,10 +19,6 @@ const ERRORS: Record<string, string> = {
 };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
-  // Already signed in? Nothing to do here.
-  const store = await cookies();
-  if (verifySessionToken(store.get(SESSION_COOKIE)?.value)) redirect("/");
-
   const params = await searchParams;
   const one = (v: string | string[] | undefined) =>
     Array.isArray(v) ? v[0] : v;
@@ -29,6 +26,18 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const error = ERRORS[one(params.error) ?? ""];
   const username = one(params.u) ?? "";
   const next = one(params.next) ?? "";
+
+  // Already signed in? Go straight where they were headed. This is the case
+  // that makes the second tool open without a prompt: it bounces the visitor
+  // here, the cookie is already good, and they are sent back before the form
+  // ever renders. A tool that keeps bouncing despite a valid session is
+  // misconfigured, and its own loop guard stops that after one round trip.
+  const store = await cookies();
+  if (verifySessionToken(store.get(SESSION_COOKIE)?.value)) {
+    redirect(resolveReturnUrl(next));
+  }
+
+  const destination = toolForReturnUrl(next);
 
   return (
     // The grid overlay gives the otherwise empty page the same schematic ground
@@ -42,9 +51,24 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
           Sign in
         </h1>
         <p className="mt-3 text-[15px] text-muted-foreground">
-          One door to every Skalable tool. Past here are live client and
-          publishing systems.
+          {destination ? (
+            <>
+              Sign in to continue to{" "}
+              <span className="text-foreground">{destination.name}</span>.
+            </>
+          ) : (
+            "One door to every Skalable tool. Past here are live client and publishing systems."
+          )}
         </p>
+
+        {/* Naming the host you are about to be handed to, not just the tool.
+            The visitor arrived here by being redirected off another site, so
+            showing where they end up is worth four words of chrome. */}
+        {destination?.host ? (
+          <p className="mt-2 font-mono text-[10.5px] tracking-[0.14em] text-subtle uppercase">
+            {destination.host}
+          </p>
+        ) : null}
 
         {error ? (
           <Notice tone="error" label="Rejected" className="mt-7">

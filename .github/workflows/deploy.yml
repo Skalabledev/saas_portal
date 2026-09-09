@@ -41,6 +41,18 @@ jobs:
       - name: Lint
         run: npx eslint
 
+      # The portal redirects visitors to other origins by design, so the
+      # allowlist that decides which ones is the one piece of logic that must
+      # never regress quietly. Cheap to run, and it has already caught one bug.
+      - name: Test return-URL allowlist
+        run: npx tsx scripts/test-return-url.ts
+
+      # The token format is a contract two other repositories depend on, and a
+      # change here fails in production rather than in their tests. This is the
+      # guard on the side that can actually break it.
+      - name: Test session-token format contract
+        run: npx tsx scripts/test-session-format.ts
+
       - name: Build
         run: npm run build
 
