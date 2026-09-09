@@ -1,0 +1,84 @@
+import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+
+import { login } from "@/lib/auth-actions";
+import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
+import { Button } from "@/components/ui/button";
+import { Field, Input } from "@/components/ui/field";
+import { Notice } from "@/components/ui/notice";
+
+// Reads cookies and search params, and must never be cached.
+export const dynamic = "force-dynamic";
+
+export const metadata = { title: "Sign in" };
+
+const ERRORS: Record<string, string> = {
+  invalid: "Incorrect username or password.",
+  throttled: "Too many attempts. Wait a few minutes and try again.",
+};
+
+export default async function LoginPage({ searchParams }: PageProps<"/login">) {
+  // Already signed in? Nothing to do here.
+  const store = await cookies();
+  if (verifySessionToken(store.get(SESSION_COOKIE)?.value)) redirect("/");
+
+  const params = await searchParams;
+  const one = (v: string | string[] | undefined) =>
+    Array.isArray(v) ? v[0] : v;
+
+  const error = ERRORS[one(params.error) ?? ""];
+  const username = one(params.u) ?? "";
+  const next = one(params.next) ?? "";
+
+  return (
+    // The grid overlay gives the otherwise empty page the same schematic ground
+    // as the marketing site's hero.
+    <div className="grid-bg relative -my-[clamp(2.5rem,5vw,4.5rem)] flex min-h-[70vh] items-center justify-center py-20">
+      <div className="w-full max-w-[420px] bg-card p-8 shadow-[inset_0_0_0_1px_var(--border)] sm:p-10">
+        <p className="font-mono text-[10.5px] tracking-[0.16em] text-subtle uppercase">
+          Restricted
+        </p>
+        <h1 className="mt-3 font-heading text-[2rem] leading-[1.02] font-bold tracking-tight">
+          Sign in
+        </h1>
+        <p className="mt-3 text-[15px] text-muted-foreground">
+          One door to every Skalable tool. Past here are live client and
+          publishing systems.
+        </p>
+
+        {error ? (
+          <Notice tone="error" label="Rejected" className="mt-7">
+            {error}
+          </Notice>
+        ) : null}
+
+        <form action={login} className="mt-8 flex flex-col gap-6">
+          <input type="hidden" name="next" value={next} />
+
+          <Field label="Username">
+            <Input
+              name="username"
+              defaultValue={username}
+              autoComplete="username"
+              autoFocus
+              required
+            />
+          </Field>
+
+          <Field label="Password">
+            <Input
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+            />
+          </Field>
+
+          <Button type="submit" className="mt-1 w-full">
+            Sign in
+          </Button>
+        </form>
+      </div>
+    </div>
+  );
+}

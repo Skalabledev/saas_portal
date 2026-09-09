@@ -1,0 +1,109 @@
+name: Deploy
+
+# The VPS has node but no npm/pnpm, so the build happens here and only the
+# assembled artifact is shipped.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Never let two deploys interleave on the box. Don't cancel one in flight: it
+# may be midway through a release swap.
+concurrency:
+  group: deploy-saas
+  cancel-in-progress: false
+
+env:
+  REMOTE_ROOT: /srv/saas
+  SERVICE: saas-web
+  PORT: "3002"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Match the VPS's node major (22). This app has no native dependencies, so
+      # the ABI trap that pins the Communication app's workflow does not apply
+      # here -- but building on the runtime version is still the fewest
+      # surprises.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npx eslint
+
+      - name: Build
+        run: npm run build
+
+      # next build writes .next/standalone with server.js and a traced
+      # node_modules. It does NOT copy .next/static -- without that step every
+      # asset 404s.
+      - name: Assemble release
+        run: |
+          set -euo pipefail
+          rm -rf release
+          cp -r .next/standalone release
+          cp -r .next/static release/.next/static
+          test -f release/server.js
+          test -d release/.next/static
+          du -sh release
+
+      # Everything past this point needs the four repository secrets. They are
+      # per-repository and cannot be copied from another repo -- see README.md,
+      # "Repository secrets". A run that builds and then fails here is missing
+      # secrets, not broken code.
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SSH_KEY}" ] || [ -z "${VPS_HOST_KEY}" ]; then
+            echo "::error::VPS_SSH_KEY / VPS_HOST_KEY are not set on this repository. See README.md, 'Repository secrets'."
+            exit 1
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # Pinned host key rather than ssh-keyscan: keyscan trusts whatever
+          # answers on the day, which defeats the point of checking at all.
+          printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Upload artifact
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          SSH="ssh -i $HOME/.ssh/deploy_key -o BatchMode=yes"
+          RELEASE="${REMOTE_ROOT}/releases/${GITHUB_SHA}"
+
+          $SSH "${VPS_USER}@${VPS_HOST}" \
+            "mkdir -p '${RELEASE}' '${REMOTE_ROOT}/bin'"
+
+          rsync -az --delete --rsh="$SSH" \
+            release/ "${VPS_USER}@${VPS_HOST}:${RELEASE}/"
+
+          rsync -az --rsh="$SSH" \
+            deploy/remote-deploy.sh "${VPS_USER}@${VPS_HOST}:${REMOTE_ROOT}/bin/"
+
+      - name: Swap release, restart
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/deploy_key" -o BatchMode=yes \
+            "${VPS_USER}@${VPS_HOST}" \
+            "REMOTE_ROOT='${REMOTE_ROOT}' SERVICE='${SERVICE}' PORT='${PORT}' SHA='${GITHUB_SHA}' \
+             bash '${REMOTE_ROOT}/bin/remote-deploy.sh'"

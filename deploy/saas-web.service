@@ -1,0 +1,61 @@
+# /etc/systemd/system/saas-web.service
+#
+# Runs the Next.js standalone build for the "saas" portal.
+# Artifact layout: /srv/saas/current -> releases/<sha>, containing
+# server.js + .next/ + node_modules/ + public/.
+#
+# Port 3002 -- 3000 is skalable-web.service, 3001 is communication-web.service.
+
+[Unit]
+Description=Skalable Portal (Next.js standalone)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+
+# The standalone ROOT (directory containing server.js). This is a symlink;
+# systemd resolves it at start, so a release swap + restart picks up the new one.
+WorkingDirectory=/srv/saas/current
+
+Environment=NODE_ENV=production
+Environment=PORT=3002
+Environment=HOSTNAME=127.0.0.1
+
+# Secrets (AUTH_*, SESSION_COOKIE_DOMAIN, TOOL_*_URL). Not in git; created by
+# deploy/provision.sh and edited by hand.
+EnvironmentFile=/srv/saas/shared/env
+
+ExecStart=/usr/bin/node server.js
+
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=always
+RestartSec=5
+
+# --- hardening (mirrors communication-web.service) ---
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+# ProtectSystem=strict makes the filesystem read-only. This app stores nothing
+# of its own -- no database, no uploads -- so the only writable path it needs is
+# .next/cache, which Next creates under the release on first run. The leading
+# '-' matters: the directory does not exist in a fresh artifact, and without it
+# systemd refuses to start the unit with a misleading
+# "Failed to set up mount namespacing" error.
+ReadWritePaths=-/srv/saas/releases
+
+[Install]
+WantedBy=multi-user.target

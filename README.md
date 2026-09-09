@@ -1,0 +1,179 @@
+# Skalable Portal
+
+The launcher behind **saas.skalable.fr**: one login, then a board of every
+Skalable tool with a link into each one.
+
+It owns no data. There is no database, no uploads directory, nothing to back up
+— the tool list is `lib/tools.ts` and the session is a signed cookie. That is
+deliberate: a launcher that can lose state is a launcher you have to operate.
+
+Styled from the Skalable design system — the `skalable-design-system` skill,
+whose source of truth is `skalable-web-centdeux/src/app/globals.css`. This app
+runs that system the same way the Communication app does: Tailwind alone, no
+shadcn, no base-ui, and a `cn()` that **joins rather than merges**. Read §11 of
+that skill before touching anything in `components/ui/` — there is no
+`tailwind-merge` here, so two classes setting the same property resolve by
+stylesheet order, not argument order.
+
+---
+
+## Local development
+
+```bash
+./scripts/dev.sh          # http://localhost:3000
+./scripts/dev.sh -p 3005  # a different port
+./scripts/dev.sh --build  # production build + next start
+```
+
+The first run copies `.env.example` to `.env` and generates a username, a
+password and a signing secret, then prints the password. Without those three the
+app 500s on every request, so the script does it for you rather than letting you
+find out.
+
+## Routes
+
+| Route | What it does |
+|---|---|
+| `/` | The launcher. Requires a session. |
+| `/login` | The only route `proxy.ts` lets through unauthenticated. |
+| `/go/<tool>` | Re-checks the session, then redirects to that tool. 404 if the tool is unknown or has no address yet. |
+
+`/go/<tool>` exists so the short links are stable and shareable: a tool can move
+host and the link does not change. It is gated exactly like every other route —
+the point of a link people pass around is that it must not be a way past the
+login.
+
+## Adding a tool
+
+Add an entry to `CATALOGUE` in `lib/tools.ts`. Each one names an environment
+variable and a default:
+
+```ts
+{
+  id: "clients",            // also the /go/clients short link -- keep it stable
+  name: "Clients",
+  kind: "CRM",              // mono eyebrow on the card
+  description: "...",
+  envVar: "TOOL_CLIENTS_URL",
+  defaultUrl: null,         // null => renders greyed, as "planned"
+}
+```
+
+A tool with no resolved URL still appears on the board, greyed and unlinked. A
+launcher that silently omits half the estate is worse than one that admits a
+tool is not up yet.
+
+URLs resolve at request time, not build time, so switching a tool on is an edit
+to `/srv/saas/shared/env` plus a restart — no rebuild, no deploy:
+
+```bash
+sudo -u ubuntu nano /srv/saas/shared/env   # TOOL_CLIENTS_URL=https://...
+sudo systemctl restart saas-web
+```
+
+## Sharing the session
+
+Right now each tool keeps its own login, and the launcher says so on the page.
+Two pieces are already in place for changing that:
+
+1. The cookie is named `skalable_session`, not after this app.
+2. `SESSION_COOKIE_DOMAIN=.skalable.fr` makes it visible to every subtool.
+
+Setting that domain is harmless on its own — a tool only acts on the cookie once
+it is taught to read it. To make `comm.skalable.fr` accept a portal session, it
+would need the **same `AUTH_SECRET`** and a check for `skalable_session`
+alongside its own `comm_session`. That is a change to the communication app and
+has not been made; the token format is already identical, so it is a small one.
+
+Do not skip the shared-secret part. The cookie is only a signed claim — a tool
+that trusts it without verifying the signature against the same secret trusts
+anything a browser sends.
+
+## Deployment
+
+Deploys to the shared VPS on every push to `main`, via
+`.github/workflows/deploy.yml`.
+
+| | |
+|---|---|
+| Live URL | https://saas.skalable.fr |
+| Service | `saas-web.service` on **127.0.0.1:3002** |
+| Release root | `/srv/saas/releases/<sha>`, symlinked as `current` |
+| Config | `/srv/saas/shared/env` |
+
+Ports on the box: 3000 is `skalable-web` (skalable.fr), 3001 is
+`communication-web` (comm.skalable.fr), 3002 is this. Nothing here touches the
+other two — different port, different service, different nginx file — but run
+`nginx -t` before any reload, because a broken config takes all three down.
+
+### Repository secrets
+
+The workflow needs four secrets, and **they are per-repository**: the identical
+set exists on the monorepo that first hosted this app, but GitHub secrets are
+write-only, so they cannot be copied across and have to be set again here.
+
+| Secret | Value |
+|---|---|
+| `VPS_HOST` | the VPS IP |
+| `VPS_USER` | `ubuntu` |
+| `VPS_SSH_KEY` | the **private** deploy key (`~/.ssh/communication_deploy`) |
+| `VPS_HOST_KEY` | the pinned `known_hosts` line for the VPS |
+
+```bash
+gh secret set VPS_HOST     --repo Skalabledev/saas_portal --body "<ip>"
+gh secret set VPS_USER     --repo Skalabledev/saas_portal --body "ubuntu"
+gh secret set VPS_SSH_KEY  --repo Skalabledev/saas_portal < ~/.ssh/communication_deploy
+gh secret set VPS_HOST_KEY --repo Skalabledev/saas_portal --body "<ip> ssh-ed25519 AAAA..."
+```
+
+The host key is pinned rather than discovered with `ssh-keyscan`, which would
+trust whatever answers on the day and defeat the point of checking. The same
+deploy key already works for this box; `provision.sh` installs it if you pass
+`DEPLOY_PUBKEY`.
+
+Until these are set the workflow fails at the "Configure SSH" step, after a
+successful build — so a red run there means missing secrets, not broken code.
+
+### First-time setup
+
+```bash
+scp -r deploy ubuntu@51.68.220.148:/tmp/saas-deploy
+ssh ubuntu@51.68.220.148
+
+DOMAIN=saas.skalable.fr \
+DEPLOY_PUBKEY="$(cat ~/.ssh/communication_deploy.pub)" \
+  bash /tmp/saas-deploy/provision.sh
+```
+
+Then fill in `/srv/saas/shared/env` — every `CHANGE_ME`. Generate the AUTH_*
+block with `npx tsx scripts/auth-credentials.ts` on your machine and paste it.
+
+### TLS ordering
+
+`nginx-saas.conf` references `/etc/letsencrypt/live/<domain>/`, so installing it
+before the certificate exists makes `nginx -t` fail — and a failed reload takes
+**skalable.fr and comm.skalable.fr down with it**. `provision.sh` therefore
+skips the nginx step until the cert is there. Get the cert first, with a
+temporary HTTP-only server block serving the ACME challenge:
+
+```bash
+sudo certbot certonly --webroot -w /var/www/certbot -d saas.skalable.fr \
+  --non-interactive --agree-tos --keep-until-expiring
+
+# only now, re-run provision.sh (or install the site by hand)
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Renewal is webroot-based and needs `/.well-known/acme-challenge/` reachable over
+plain HTTP; the `:80` block serves it before the redirect.
+
+### Rollback
+
+`remote-deploy.sh` health-checks `/login` for 60s and rolls back to the previous
+release automatically if it never returns 200. To do it by hand:
+
+```bash
+ls -1dt /srv/saas/releases/*/          # newest first
+ln -sfn /srv/saas/releases/<sha> /srv/saas/current
+sudo systemctl restart saas-web
+```

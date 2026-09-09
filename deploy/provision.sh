@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# One-time VPS setup for the saas portal. Run ON THE VPS as `ubuntu`.
+#
+#   DOMAIN=saas.skalable.fr DEPLOY_PUBKEY="ssh-ed25519 AAAA... deploy" bash provision.sh
+#
+# Idempotent: safe to re-run. Does NOT touch skalable-web.service,
+# communication-web.service, or their nginx sites.
+set -euo pipefail
+
+ROOT=/srv/saas
+SHARED="${ROOT}/shared"
+SERVICE=saas-web
+DOMAIN="${DOMAIN:-}"
+DEPLOY_PUBKEY="${DEPLOY_PUBKEY:-}"
+
+echo "==> directories"
+sudo mkdir -p "${ROOT}"
+sudo chown ubuntu:ubuntu "${ROOT}"
+mkdir -p "${ROOT}/releases" "${ROOT}/bin" "${SHARED}"
+
+echo "==> environment file"
+if [ ! -f "${SHARED}/env" ]; then
+  cat > "${SHARED}/env" <<'ENVEOF'
+# Read by saas-web.service (systemd EnvironmentFile).
+#
+# systemd's parser is simpler than dotenv's: one line per value, no `export`,
+# no shell interpolation. Quotes ARE stripped.
+
+APP_BASE_URL=https://CHANGE_ME
+
+# Generate with: npx tsx scripts/auth-credentials.ts
+AUTH_USERNAME=CHANGE_ME
+AUTH_PASSWORD_HASH=CHANGE_ME
+AUTH_SECRET=CHANGE_ME
+
+# Makes the session cookie visible to every *.skalable.fr tool. Harmless on its
+# own -- a tool only acts on it once it is taught to read this cookie name with
+# this AUTH_SECRET. See README.md, "Sharing the session".
+SESSION_COOKIE_DOMAIN=.skalable.fr
+
+# Tool destinations. Empty means "not deployed yet": the card still renders,
+# greyed and unlinked. Filling one in is the whole job of adding a tool.
+TOOL_CLIENTS_URL=
+TOOL_COMMUNICATION_URL=https://comm.skalable.fr
+TOOL_VITRINE_URL=https://skalable.fr
+ENVEOF
+  echo "    created ${SHARED}/env -- FILL IN THE CHANGE_ME VALUES"
+else
+  echo "    ${SHARED}/env exists, left alone"
+fi
+chmod 600 "${SHARED}/env"
+
+echo "==> deploy key"
+if [ -n "${DEPLOY_PUBKEY}" ]; then
+  mkdir -p ~/.ssh && chmod 700 ~/.ssh
+  touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+  grep -qF "${DEPLOY_PUBKEY}" ~/.ssh/authorized_keys \
+    || echo "${DEPLOY_PUBKEY}" >> ~/.ssh/authorized_keys
+  echo "    installed"
+else
+  echo "    DEPLOY_PUBKEY not set, skipping"
+fi
+
+echo "==> sudoers for the deploy restart"
+# The workflow restarts the service over SSH. Grant exactly that, rather than
+# relying on the box's current blanket passwordless sudo.
+sudo tee /etc/sudoers.d/saas-deploy >/dev/null <<SUDOEOF
+ubuntu ALL=(root) NOPASSWD: /usr/bin/systemctl restart ${SERVICE}, /usr/bin/systemctl status ${SERVICE}
+SUDOEOF
+sudo chmod 440 /etc/sudoers.d/saas-deploy
+sudo visudo -c -f /etc/sudoers.d/saas-deploy
+
+echo "==> systemd unit"
+sudo cp "$(dirname "$0")/saas-web.service" "/etc/systemd/system/${SERVICE}.service"
+sudo systemctl daemon-reload
+sudo systemctl enable "${SERVICE}"
+
+echo "==> nginx site"
+# Only install once the certificate exists. nginx-saas.conf references
+# /etc/letsencrypt/live/<domain>/, so installing it early makes `nginx -t` fail,
+# and a failed reload would take skalable.fr and comm.skalable.fr down too.
+if [ -z "${DOMAIN}" ]; then
+  echo "    DOMAIN not set, skipping"
+elif [ ! -d "/etc/letsencrypt/live/${DOMAIN}" ]; then
+  echo "    no certificate for ${DOMAIN} yet, skipping -- see README.md, 'TLS ordering'"
+else
+  sed "s/__DOMAIN__/${DOMAIN}/g" "$(dirname "$0")/nginx-saas.conf" \
+    | sudo tee /etc/nginx/sites-available/saas >/dev/null
+  sudo ln -sfn /etc/nginx/sites-available/saas /etc/nginx/sites-enabled/
+  sudo nginx -t && sudo systemctl reload nginx
+  echo "    installed and reloaded"
+fi
+
+echo
+echo "done. next: fill in ${SHARED}/env, then push to main."
