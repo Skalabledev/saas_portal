@@ -30,15 +30,17 @@ export default async function LauncherPage() {
 
       <ToolBoard tools={tools} />
 
-      {/* Sign-out here clears the portal session only. Saying so is cheaper
-          than the support conversation that follows from not saying so. */}
+      {/* Sign-out clears the shared cookie across *.skalable.fr, but cannot
+          touch a cookie a tool set itself. Saying so is cheaper than the
+          support conversation that follows from not saying so. */}
       <div className="flex flex-col gap-1.5 bg-[var(--fill-1)] px-5 py-4 shadow-[inset_2px_0_0_var(--border),inset_0_0_0_1px_var(--border)]">
         <span className="font-mono text-[10.5px] font-semibold tracking-[0.16em] text-subtle uppercase">
           Access
         </span>
         <p className="text-[14px] leading-relaxed text-muted-foreground">
-          Each tool still keeps its own sign-in. Signing out of the portal does
-          not end a session you already opened elsewhere.
+          This sign-in covers every tool listed here. Signing out ends that
+          access everywhere — though not a session opened through a
+          tool&rsquo;s own login.
         </p>
       </div>
     </div>

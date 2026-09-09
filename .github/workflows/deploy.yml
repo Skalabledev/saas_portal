@@ -47,6 +47,12 @@ jobs:
       - name: Test return-URL allowlist
         run: npx tsx scripts/test-return-url.ts
 
+      # The token format is a contract two other repositories depend on, and a
+      # change here fails in production rather than in their tests. This is the
+      # guard on the side that can actually break it.
+      - name: Test session-token format contract
+        run: npx tsx scripts/test-session-format.ts
+
       - name: Build
         run: npm run build
 
