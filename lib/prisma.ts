@@ -7,20 +7,38 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
 };
 
-function client(): PrismaClient {
+let cached: PrismaClient | undefined;
+
+/**
+ * The database client, created on first use.
+ *
+ * Deliberately NOT created at module load. `next build` imports this module
+ * while collecting page data, and a build machine has no database -- so
+ * constructing (or worse, throwing) at import time fails the build of pages
+ * that would never have run a query. It did exactly that, and only passed
+ * locally because a developer .env happened to have DATABASE_URL set.
+ *
+ * Failing loudly on first *use* keeps the useful half of that check: a
+ * misconfigured server says what is wrong instead of producing an inscrutable
+ * connection error per query.
+ */
+export function db(): PrismaClient {
+  const existing = cached ?? globalForPrisma.prisma;
+  if (existing) return existing;
+
   const url = process.env.DATABASE_URL;
   if (!url) {
-    // Failing here beats failing per-query with something inscrutable. The
-    // portal cannot authenticate anyone without the user table, so there is no
-    // useful degraded mode -- except the env break-glass admin, which
-    // lib/users.ts serves without touching this client.
+    // The portal cannot authenticate anyone from the user table without this.
+    // The env break-glass admin still works: lib/users.ts serves it without
+    // ever calling here, which is the whole point of that account.
     throw new Error("DATABASE_URL is not set");
   }
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-}
 
-export const prisma: PrismaClient = globalForPrisma.prisma ?? client();
+  const client = new PrismaClient({
+    adapter: new PrismaPg({ connectionString: url }),
+  });
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
+  cached = client;
+  if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = client;
+  return client;
 }

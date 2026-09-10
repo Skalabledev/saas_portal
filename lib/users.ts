@@ -1,6 +1,6 @@
 import { randomBytes } from "crypto";
 
-import { prisma } from "@/lib/prisma";
+import { db } from "@/lib/prisma";
 import { hashPassword, verifyPassword } from "@/lib/auth";
 import { getTools } from "@/lib/tools";
 
@@ -111,7 +111,7 @@ export async function authenticate(
       : null;
   }
 
-  const user = await prisma.user.findUnique({ where: { username } });
+  const user = await db().user.findUnique({ where: { username } });
   // Verify a hash even when there is no such user, so "no account" and "wrong
   // password" cost the same. scryptSync is the expensive part, and skipping it
   // is exactly what makes username enumeration possible.
@@ -120,8 +120,8 @@ export async function authenticate(
 
   if (!user || !ok || !user.isActive) return null;
 
-  await prisma.user
-    .update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
+  await db()
+    .user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
     // A failed bookkeeping write must not fail the login.
     .catch(() => undefined);
 
@@ -163,7 +163,7 @@ export async function currentPrincipal(
     return { username: name, isAdmin: true, tools: allToolIds(), source: "env" };
   }
 
-  const user = await prisma.user.findUnique({ where: { username: name } });
+  const user = await db().user.findUnique({ where: { username: name } });
   if (!user || !user.isActive) return null;
   return principalFor(user);
 }
@@ -171,7 +171,7 @@ export async function currentPrincipal(
 // --- management --------------------------------------------------------------
 
 export async function listUsers(): Promise<UserRecord[]> {
-  return prisma.user.findMany({
+  return db().user.findMany({
     orderBy: [{ isActive: "desc" }, { username: "asc" }],
     select: {
       id: true,
@@ -189,7 +189,7 @@ export async function listUsers(): Promise<UserRecord[]> {
 export async function usernameTaken(rawUsername: string): Promise<boolean> {
   const username = normalizeUsername(rawUsername);
   if (envAdminUsername() === username) return true;
-  const existing = await prisma.user.findUnique({ where: { username } });
+  const existing = await db().user.findUnique({ where: { username } });
   return existing !== null;
 }
 
@@ -200,7 +200,7 @@ export async function createUser(input: {
   isAdmin: boolean;
   tools: string[];
 }): Promise<UserRecord> {
-  return prisma.user.create({
+  return db().user.create({
     data: {
       username: normalizeUsername(input.username),
       displayName: input.displayName?.trim() || null,
@@ -230,7 +230,7 @@ export async function updateUser(
     tools?: string[];
   },
 ): Promise<void> {
-  await prisma.user.update({
+  await db().user.update({
     where: { id },
     data: {
       ...(data.displayName !== undefined
@@ -244,18 +244,18 @@ export async function updateUser(
 }
 
 export async function setPassword(id: string, password: string): Promise<void> {
-  await prisma.user.update({
+  await db().user.update({
     where: { id },
     data: { passwordHash: hashPassword(password) },
   });
 }
 
 export async function deleteUser(id: string): Promise<void> {
-  await prisma.user.delete({ where: { id } });
+  await db().user.delete({ where: { id } });
 }
 
 export async function getUser(id: string): Promise<UserRecord | null> {
-  return prisma.user.findUnique({
+  return db().user.findUnique({
     where: { id },
     select: {
       id: true,
@@ -276,7 +276,7 @@ export async function getUser(id: string): Promise<UserRecord | null> {
  * counting it would let the UI cheerfully remove the last real administrator.
  */
 export async function otherAdminCount(excludeId: string): Promise<number> {
-  return prisma.user.count({
+  return db().user.count({
     where: { isAdmin: true, isActive: true, id: { not: excludeId } },
   });
 }
