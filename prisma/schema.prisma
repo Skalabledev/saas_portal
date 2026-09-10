@@ -1,0 +1,50 @@
+// The portal's user store. Postgres 18 on the same box, in its own database
+// with its own role -- nothing here shares a schema with the Client manager's
+// Trust-generated databases.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id String @id @default(cuid())
+
+  /// Stored lowercased, and compared lowercased. Postgres is case-sensitive by
+  /// default, and "Hugo" logging in as "hugo" being a different account is the
+  /// kind of surprise that ends in a duplicate admin. Normalised in lib/users.ts
+  /// rather than with citext, so the rule lives with the code that applies it.
+  username String @unique
+
+  displayName String?
+
+  /// scrypt:<saltHex>:<hashHex>, the same format as AUTH_PASSWORD_HASH. The
+  /// separator is ':' rather than '$' so that a value pasted into an env file
+  /// cannot be mangled by shell interpolation -- see lib/auth.ts.
+  passwordHash String
+
+  /// Admins manage users, and implicitly reach every tool. Keeping tool grants
+  /// meaningful for an admin would mean an admin could lock themselves out of
+  /// the thing they administer, which helps nobody.
+  isAdmin Boolean @default(false)
+
+  /// Deactivating is preferred to deleting: it keeps the username taken and the
+  /// audit trail legible, and it takes effect on the next request rather than
+  /// only when the session expires.
+  isActive Boolean @default(true)
+
+  /// Tool ids from lib/tools.ts. A plain text array rather than a join table:
+  /// the catalogue lives in code, so a foreign key would point at nothing, and
+  /// a tool being retired should not require a data migration.
+  tools String[]
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  lastLoginAt DateTime?
+
+  @@index([isActive])
+}

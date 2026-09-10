@@ -55,6 +55,34 @@ export function FileInput({
   );
 }
 
+// A labelled checkbox. Keeps the system's square edge, and takes the violet
+// through accent-color -- the one way to recolour a native checkbox without
+// rebuilding it out of divs and losing the keyboard and form behaviour.
+export function Check({
+  label,
+  className,
+  ...props
+}: React.ComponentProps<"input"> & { label: React.ReactNode }) {
+  return (
+    <label
+      className={cn(
+        "inline-flex items-center gap-2.5 select-none",
+        props.disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+        className,
+      )}
+    >
+      <input
+        type="checkbox"
+        className="size-4 shrink-0 rounded-none accent-[var(--primary)]"
+        {...props}
+      />
+      <span className="font-mono text-[11px] tracking-[0.1em] text-foreground uppercase">
+        {label}
+      </span>
+    </label>
+  );
+}
+
 // The label above a control. Mono, uppercase, widely tracked -- it is chrome.
 export function FieldLabel({
   className,

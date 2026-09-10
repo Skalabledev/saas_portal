@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { login } from "@/lib/auth-actions";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { resolveReturnUrl, toolForReturnUrl } from "@/lib/return-url";
+import { currentPrincipal } from "@/lib/users";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
@@ -16,6 +17,9 @@ export const metadata = { title: "Sign in" };
 const ERRORS: Record<string, string> = {
   invalid: "Incorrect username or password.",
   throttled: "Too many attempts. Wait a few minutes and try again.",
+  // requireSession() clears the cookie and sends people here when the account
+  // behind a still-valid session has been disabled or removed.
+  revoked: "That account is no longer active. Ask an administrator.",
 };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
@@ -32,8 +36,13 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   // here, the cookie is already good, and they are sent back before the form
   // ever renders. A tool that keeps bouncing despite a valid session is
   // misconfigured, and its own loop guard stops that after one round trip.
+  //
+  // The principal is re-checked, not just the signature. A user disabled while
+  // signed in still holds a perfectly valid cookie; trusting it here would
+  // redirect them to a page that bounces them straight back, forever.
   const store = await cookies();
-  if (verifySessionToken(store.get(SESSION_COOKIE)?.value)) {
+  const session = verifySessionToken(store.get(SESSION_COOKIE)?.value);
+  if (session && (await currentPrincipal(session.user))) {
     redirect(resolveReturnUrl(next));
   }
 

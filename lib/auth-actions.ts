@@ -5,12 +5,12 @@ import { redirect } from "next/navigation";
 import {
   SESSION_COOKIE,
   SESSION_MAX_AGE,
-  checkCredentials,
   createSessionToken,
   sessionCookieOptions,
   verifySessionToken,
 } from "@/lib/auth";
 import { resolveReturnUrl } from "@/lib/return-url";
+import { authenticate, currentPrincipal, type Principal } from "@/lib/users";
 
 // Per-process, in-memory throttle. Next may run several workers, so this is a
 // speed bump rather than a guarantee -- enough to make online guessing of a
@@ -45,9 +45,12 @@ export async function login(formData: FormData) {
     redirect(`/login?error=throttled${next ? `&next=${encodeURIComponent(next)}` : ""}`);
   }
 
-  if (!checkCredentials(user, password)) {
-    // Blunt the timing difference between "no such user" and "wrong password",
-    // and slow down scripted guessing.
+  const principal = await authenticate(user, password);
+
+  if (!principal) {
+    // Blunt the timing difference between "no such user", "wrong password" and
+    // "deactivated", and slow down scripted guessing. lib/users.ts already
+    // spends a scrypt hash on a missing user for the same reason.
     await new Promise((r) => setTimeout(r, 400));
     redirect(
       `/login?error=invalid&u=${encodeURIComponent(user)}${
@@ -59,10 +62,15 @@ export async function login(formData: FormData) {
   attempts.delete("login");
 
   const store = await cookies();
-  store.set(SESSION_COOKIE, createSessionToken(user), {
-    ...sessionCookieOptions(),
-    maxAge: SESSION_MAX_AGE,
-  });
+  store.set(
+    SESSION_COOKIE,
+    createSessionToken({
+      user: principal.username,
+      tools: principal.tools,
+      admin: principal.isAdmin,
+    }),
+    { ...sessionCookieOptions(), maxAge: SESSION_MAX_AGE },
+  );
 
   redirect(safeNext);
 }
@@ -83,10 +91,38 @@ export async function logout() {
  * Authorisation check for use inside pages, route handlers and actions.
  * proxy.ts already redirects unauthenticated traffic, but it is a network-edge
  * gate: anything that matters should verify for itself rather than trust it.
+ *
+ * The grants come from the database, not from the cookie. The cookie says what
+ * was true when it was minted; deactivating a user or taking a tool away should
+ * bite on the next request here, not in seven days. (The tools cannot do this --
+ * they have no database -- so their view is the token's. See README, "Revoking
+ * access".)
  */
-export async function requireSession() {
+export async function requireSession(): Promise<Principal> {
   const store = await cookies();
   const session = verifySessionToken(store.get(SESSION_COOKIE)?.value);
   if (!session) redirect("/login");
-  return session;
+
+  const principal = await currentPrincipal(session.user);
+  // Signed in as somebody who has since been deleted or disabled.
+  //
+  // Note what is NOT happening here: the stale cookie is not cleared. Most
+  // callers of this are Server Components, and cookies().set() throws during a
+  // render -- only actions and route handlers may set them. Clearing here made
+  // the launcher return 500 while /go/<tool> worked, which is a confusing way
+  // to find that out.
+  //
+  // Leaving the cookie is safe because nothing trusts it on its own: the login
+  // page re-checks the principal too, so a revoked user gets the form rather
+  // than being bounced straight back here. Signing in again overwrites it.
+  if (!principal) redirect("/login?error=revoked");
+
+  return principal;
+}
+
+/** For pages and actions that manage users. */
+export async function requireAdmin(): Promise<Principal> {
+  const principal = await requireSession();
+  if (!principal.isAdmin) redirect("/");
+  return principal;
 }
