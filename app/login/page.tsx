@@ -3,8 +3,10 @@ import { cookies } from "next/headers";
 
 import { login } from "@/lib/auth-actions";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
+import { googleSignInEnabled } from "@/lib/google-auth";
 import { resolveReturnUrl, toolForReturnUrl } from "@/lib/return-url";
 import { Button } from "@/components/ui/button";
+import { ButtonAnchor } from "@/components/ui/button-link";
 import { Field, Input } from "@/components/ui/field";
 import { Notice } from "@/components/ui/notice";
 
@@ -16,6 +18,16 @@ export const metadata = { title: "Sign in" };
 const ERRORS: Record<string, string> = {
   invalid: "Incorrect username or password.",
   throttled: "Too many attempts. Wait a few minutes and try again.",
+  // From app/auth/google/*. Only "not allowed" names a cause the visitor can
+  // recognise -- it is them, on the wrong account. The rest is one message:
+  // the detail is in the server log, and repeating it here helps nobody.
+  google_not_allowed:
+    "That Google account is not on the list for this portal. Try another account, or sign in with the password.",
+  google_cancelled: "Google sign-in was cancelled.",
+  google_state:
+    "The Google sign-in took too long, or did not start here. Try again.",
+  google: "Google sign-in failed. Try again, or sign in with the password.",
+  google_off: "Google sign-in is not set up on this portal.",
 };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
@@ -38,6 +50,8 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   }
 
   const destination = toolForReturnUrl(next);
+  const google = googleSignInEnabled();
+  const googleHref = `/auth/google${next ? `?next=${encodeURIComponent(next)}` : ""}`;
 
   return (
     // The grid overlay gives the otherwise empty page the same schematic ground
@@ -76,7 +90,27 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
           </Notice>
         ) : null}
 
-        <form action={login} className="mt-8 flex flex-col gap-6">
+        {/* Google first when it is on: it is the sign-in that names a person
+            rather than a shared password, and the one the operator set up on
+            purpose. A plain anchor, not a form -- the target is another
+            origin, and ButtonAnchor exists for exactly that. */}
+        {google ? (
+          <>
+            <ButtonAnchor href={googleHref} variant="ghost" className="mt-8 w-full">
+              <GoogleMark />
+              Continue with Google
+            </ButtonAnchor>
+            <div className="mt-6 flex items-center gap-4">
+              <span className="h-px flex-1 bg-border" />
+              <span className="font-mono text-[10.5px] tracking-[0.16em] text-subtle uppercase">
+                or with the password
+              </span>
+              <span className="h-px flex-1 bg-border" />
+            </div>
+          </>
+        ) : null}
+
+        <form action={login} className={google ? "mt-6 flex flex-col gap-6" : "mt-8 flex flex-col gap-6"}>
           <input type="hidden" name="next" value={next} />
 
           <Field label="Username">
@@ -84,7 +118,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
               name="username"
               defaultValue={username}
               autoComplete="username"
-              autoFocus
+              autoFocus={!google}
               required
             />
           </Field>
@@ -104,5 +138,30 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
         </form>
       </div>
     </div>
+  );
+}
+
+// Google's four-colour "G", per their sign-in branding guidelines: the mark
+// itself is never recoloured, whatever the theme.
+function GoogleMark() {
+  return (
+    <svg aria-hidden viewBox="0 0 24 24" className="size-4">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3h3.87c2.27-2.09 3.55-5.17 3.55-8.87Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.94-2.91l-3.87-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29A7.2 7.2 0 0 1 4.89 12c0-.8.14-1.57.38-2.29V6.62H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.43-3.43C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.62l3.98 3.09C6.22 6.86 8.87 4.75 12 4.75Z"
+      />
+    </svg>
   );
 }

@@ -28,14 +28,16 @@ stylesheet order, not argument order.
 The first run copies `.env.example` to `.env` and generates a username, a
 password and a signing secret, then prints the password. Without those three the
 app 500s on every request, so the script does it for you rather than letting you
-find out.
+find out. Google sign-in is off locally unless you fill in the `GOOGLE_*` block
+— see "Sign in with Google".
 
 ## Routes
 
 | Route | What it does |
 |---|---|
 | `/` | The launcher. Requires a session. |
-| `/login` | The only route `proxy.ts` lets through unauthenticated. |
+| `/login` | The password form, and the "Continue with Google" button when that is configured. Unauthenticated. |
+| `/auth/google` | Starts a Google sign-in; `/auth/google/callback` finishes it. Unauthenticated, being the login. |
 | `/go/<tool>` | Re-checks the session, then redirects to that tool. 404 if the tool is unknown or has no address yet. |
 
 `/go/<tool>` exists so the short links are stable and shareable: a tool can move
@@ -70,6 +72,50 @@ to `/srv/saas/shared/env` plus a restart — no rebuild, no deploy:
 sudo -u ubuntu nano /srv/saas/shared/env   # TOOL_CLIENTS_URL=https://...
 sudo systemctl restart saas-web
 ```
+
+## Sign in with Google
+
+Optional, and off until configured. It sits next to the password form rather
+than replacing it: the password is the break-glass if the Google client is ever
+misconfigured or revoked.
+
+1. In [Google Cloud console → Credentials](https://console.cloud.google.com/apis/credentials),
+   create an **OAuth client ID** of type *Web application*. Add
+   `https://saas.skalable.fr/auth/google/callback` as an authorised redirect
+   URI (and `http://localhost:3000/auth/google/callback` for local use). The
+   consent screen can stay in *Testing* with the operator's accounts listed as
+   test users — nothing here needs verification, because the only scopes are
+   `openid email`.
+2. Set three values in `/srv/saas/shared/env` (or `.env` locally) and restart:
+
+   ```
+   GOOGLE_CLIENT_ID=….apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=…
+   GOOGLE_ALLOWED_EMAILS=hugo@skalable.fr,@skalable.fr
+   ```
+
+**`GOOGLE_ALLOWED_EMAILS` is the access control.** Any Google account can
+complete the OAuth dance; the allowlist is what turns "has a Google account"
+into "is us". Entries are exact addresses, or `@domain.tld` for everyone at a
+Workspace domain. An empty list keeps the button off — a configured client with
+nobody allowed must fail closed, not open. Only addresses Google reports as
+verified are compared against it.
+
+A Google sign-in mints the **same** `skalable_session` token as the password
+form, with the account's email as `user`. Nothing downstream changes: the
+tools keep verifying the cookie they already know, and `scripts/test-session-format.ts`
+still pins the format. `scripts/test-google-auth.ts` pins the gate itself —
+the allowlist and the ID-token claim checks — and runs in CI.
+
+Implementation notes, for whoever touches `lib/google-auth.ts` next: it is the
+OIDC authorization-code flow with PKCE and no dependencies. The `state` and
+verifier live in a ten-minute, host-only cookie scoped to `/auth/google`. The
+ID token's signature is not checked, on purpose: it comes back in the response
+to our own TLS POST to Google's token endpoint, authenticated with the client
+secret, which is the one case Google documents as not needing one — the
+issuer, audience, expiry and `email_verified` claims are checked instead. A
+token that arrived any other way (say, from a browser) would need the JWKS
+check; there is no such path.
 
 ## Sharing the session
 

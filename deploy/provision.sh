@@ -33,6 +33,14 @@ AUTH_USERNAME=CHANGE_ME
 AUTH_PASSWORD_HASH=CHANGE_ME
 AUTH_SECRET=CHANGE_ME
 
+# "Sign in with Google". Off until all three are set. The redirect URI to
+# register in the Google console is <APP_BASE_URL>/auth/google/callback.
+# GOOGLE_ALLOWED_EMAILS is who may sign in -- addresses, or @domain -- and an
+# empty list keeps the button off rather than letting every Google account in.
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_ALLOWED_EMAILS=
+
 # Makes the session cookie visible to every *.skalable.fr tool. Harmless on its
 # own -- a tool only acts on it once it is taught to read this cookie name with
 # this AUTH_SECRET. See README.md, "Sharing the session".
