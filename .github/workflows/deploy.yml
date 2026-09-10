@@ -35,6 +35,15 @@ jobs:
           node-version: "22"
           cache: npm
 
+      # Pinned to the exact npm that authored package-lock.json. Node 22 bundles
+      # npm 10, which rejects this lock with "Missing: @emnapi/runtime from lock
+      # file" -- the lock has no top-level entry for those wasm32 optional deps,
+      # which arrived with Prisma. The Communication app hit the same trap and
+      # pins for the same reason. When the lock is next regenerated with a newer
+      # npm, bump this to match: the two must always agree.
+      - name: Use the npm that authored the lockfile
+        run: npm install -g npm@11.6.2
+
       - name: Install dependencies
         run: npm ci
 
