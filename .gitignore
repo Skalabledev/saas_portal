@@ -33,3 +33,7 @@ next-env.d.ts
 
 # build artifact assembled for deployment (CI builds this; see README.md)
 /release/
+
+# generated Prisma client
+/app/generated/prisma
+/migrator/

@@ -44,8 +44,23 @@ check("payload is JSON with numeric `exp` in seconds", typeof payload.exp === "n
 
 // --- round trip and rejections -----------------------------------------------
 
-const fresh = createSessionToken("hugo");
+const fresh = createSessionToken({ user: "hugo", tools: ["comm"], admin: false });
 check("a freshly minted token verifies", verifySessionToken(fresh)?.user === "hugo");
+
+// --- grants ------------------------------------------------------------------
+// The tools read `tools` and enforce it. Two properties matter as much as the
+// signature: that new tokens carry it, and that OLD ones without it still
+// verify -- the tools treat an absent claim as "no opinion, allow", which is
+// the only reason the three apps can be deployed in any order.
+
+const withGrants = verifySessionToken(fresh);
+check("a new token carries its tool grants", JSON.stringify(withGrants?.tools) === '["comm"]');
+check("a new token carries the admin flag", withGrants?.admin === false);
+check("the legacy golden token still verifies", golden !== null);
+check(
+  "...and has no `tools` claim, which tools must read as allow",
+  golden !== null && golden.tools === undefined,
+);
 check("rejects a tampered payload", verifySessionToken(`${body}x.${mac}`) === null);
 check("rejects a tampered signature", verifySessionToken(`${body}.${mac}x`) === null);
 check("rejects a missing signature", verifySessionToken(body) === null);

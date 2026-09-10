@@ -53,12 +53,34 @@ function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ah, bh);
 }
 
-export type Session = { user: string; exp: number };
+export type Session = {
+  user: string;
+  exp: number;
+  /**
+   * Tool ids this session may reach. The tools read this and enforce it
+   * themselves -- permissions that only filtered the launcher would be
+   * decoration, since anyone could type a tool's hostname directly.
+   *
+   * Optional so that a token minted before grants existed still verifies. The
+   * tools treat an absent claim as "no opinion, allow", which is what lets the
+   * three apps be deployed in any order without locking anyone out. Once every
+   * tool is deployed, the portal always sets it.
+   */
+  tools?: string[];
+  /** Portal-side only: gates user management. Tools have no use for it. */
+  admin?: boolean;
+};
 
-export function createSessionToken(user: string): string {
+export function createSessionToken(subject: {
+  user: string;
+  tools: string[];
+  admin: boolean;
+}): string {
   const payload: Session = {
-    user,
+    user: subject.user,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    tools: subject.tools,
+    admin: subject.admin,
   };
   const body = b64url(Buffer.from(JSON.stringify(payload)));
   return `${body}.${sign(body)}`;

@@ -7,7 +7,6 @@ import {
   sessionCookieOptions,
 } from "@/lib/auth";
 import {
-  allowedEmails,
   decodeIdToken,
   exchangeCode,
   googleConfig,
@@ -17,6 +16,7 @@ import {
   validateIdToken,
 } from "@/lib/google-auth";
 import { resolveReturnUrl } from "@/lib/return-url";
+import { authenticateGoogle } from "@/lib/users";
 
 // Step two: Google sends the browser back here with a one-time code. Check it
 // is the browser we sent, trade the code for an ID token, check the account is
@@ -84,28 +84,33 @@ export async function GET(request: NextRequest) {
     return fail("google");
   }
 
-  const result = validateIdToken(
-    decodeIdToken(idToken),
-    config.clientId,
-    allowedEmails(),
-  );
+  const result = validateIdToken(decodeIdToken(idToken), config.clientId);
   if ("failure" in result) {
-    // The one failure worth distinguishing for the visitor is "you, but not on
-    // the list" -- everything else is a broken token, and the log has it.
-    if (result.failure === "not-allowed") return fail("google_not_allowed");
     console.error("google sign-in: id token rejected:", result.failure);
     return fail("google");
   }
 
+  // Google vouches for the address; the user table says whose it is. No row
+  // (or a disabled one) is the one failure the visitor can act on -- it is
+  // them, on the wrong account -- so it gets its own message.
+  const principal = await authenticateGoogle(result.email);
+  if (!principal) return fail("google_not_allowed");
+
   // From here on this is a password sign-in in every respect: same cookie,
-  // same token format, same reach across *.skalable.fr.
+  // same token format, same claims from the same row, same reach across
+  // *.skalable.fr.
   const response = NextResponse.redirect(
     portalUrl(resolveReturnUrl(handshake.next), request.url),
   );
-  response.cookies.set(SESSION_COOKIE, createSessionToken(result.email), {
-    ...sessionCookieOptions(),
-    maxAge: SESSION_MAX_AGE,
-  });
+  response.cookies.set(
+    SESSION_COOKIE,
+    createSessionToken({
+      user: principal.username,
+      tools: principal.tools,
+      admin: principal.isAdmin,
+    }),
+    { ...sessionCookieOptions(), maxAge: SESSION_MAX_AGE },
+  );
   clearHandshake(response);
   return response;
 }

@@ -5,6 +5,7 @@ import { login } from "@/lib/auth-actions";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { googleSignInEnabled } from "@/lib/google-auth";
 import { resolveReturnUrl, toolForReturnUrl } from "@/lib/return-url";
+import { currentPrincipal } from "@/lib/users";
 import { Button } from "@/components/ui/button";
 import { ButtonAnchor } from "@/components/ui/button-link";
 import { Field, Input } from "@/components/ui/field";
@@ -22,12 +23,15 @@ const ERRORS: Record<string, string> = {
   // recognise -- it is them, on the wrong account. The rest is one message:
   // the detail is in the server log, and repeating it here helps nobody.
   google_not_allowed:
-    "That Google account is not on the list for this portal. Try another account, or sign in with the password.",
+    "No account here uses that Google address. Try another account, sign in with the password, or ask an administrator to add it to yours.",
   google_cancelled: "Google sign-in was cancelled.",
   google_state:
     "The Google sign-in took too long, or did not start here. Try again.",
   google: "Google sign-in failed. Try again, or sign in with the password.",
   google_off: "Google sign-in is not set up on this portal.",
+  // requireSession() clears the cookie and sends people here when the account
+  // behind a still-valid session has been disabled or removed.
+  revoked: "That account is no longer active. Ask an administrator.",
 };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
@@ -44,8 +48,13 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   // here, the cookie is already good, and they are sent back before the form
   // ever renders. A tool that keeps bouncing despite a valid session is
   // misconfigured, and its own loop guard stops that after one round trip.
+  //
+  // The principal is re-checked, not just the signature. A user disabled while
+  // signed in still holds a perfectly valid cookie; trusting it here would
+  // redirect them to a page that bounces them straight back, forever.
   const store = await cookies();
-  if (verifySessionToken(store.get(SESSION_COOKIE)?.value)) {
+  const session = verifySessionToken(store.get(SESSION_COOKIE)?.value);
+  if (session && (await currentPrincipal(session.user))) {
     redirect(resolveReturnUrl(next));
   }
 

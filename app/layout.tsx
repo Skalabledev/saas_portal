@@ -89,6 +89,18 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
             </Link>
 
             <div className="ml-auto flex items-center gap-4">
+              {/* Chrome only. The page behind this link, and every action it
+                  offers, re-check the database themselves -- a claim in a
+                  cookie decides what is drawn, never what is allowed. */}
+              {session?.admin ? (
+                <Link
+                  href="/users"
+                  className="font-mono text-[12px] tracking-[0.1em] text-muted-foreground uppercase transition-colors duration-150 hover:text-accent-tx"
+                >
+                  Users
+                </Link>
+              ) : null}
+
               {session ? (
                 <span className="hidden font-mono text-[10.5px] tracking-[0.14em] text-subtle uppercase md:inline">
                   {session.user}

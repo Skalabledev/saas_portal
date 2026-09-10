@@ -73,6 +73,59 @@ sudo -u ubuntu nano /srv/saas/shared/env   # TOOL_CLIENTS_URL=https://...
 sudo systemctl restart saas-web
 ```
 
+## Users and permissions
+
+`/users` (administrators only) is where accounts are created and tool access is
+granted. It is backed by a Postgres table — the one thing this app owns.
+
+| | |
+|---|---|
+| Administrator | Manages users, and implicitly reaches **every** tool. |
+| Tool grants | Per-user list of tool ids from `lib/tools.ts`. |
+| Active | Unticking is preferred to deleting: the username stays taken. |
+
+Passwords are **generated in your browser**, not on the server. A
+server-generated password has to travel back somehow — a redirect URL, a flash
+cookie, a rendered page — and every one of those writes a live credential
+somewhere it does not belong. Only a scrypt hash is stored, so a password cannot
+be read back; reset it instead.
+
+### Why grants live in the token
+
+The tools check grants themselves. The launcher hiding a card is not the
+control — anyone can type `comm.skalable.fr` — so each session carries a `tools`
+claim, and each tool verifies its own id is in it.
+
+A tool that is signed in but not entitled sends the visitor to this launcher
+with `?denied=<id>`, never to the login page: they are not short of a session,
+and the login would hand them straight back in a loop.
+
+An **absent** `tools` claim means "no opinion, allow" — those tokens predate
+grants. An **empty array** is a real grant of nothing. That distinction is what
+lets the three apps deploy in any order without signing everyone out.
+
+### Revoking access
+
+Immediate here; eventually consistent at the tools. This portal re-reads the
+database on every request, so disabling an account or removing a tool bites on
+the user's next click. The tools have no database — their view is whatever the
+token said, for up to the session lifetime (7 days).
+
+To cut someone off everywhere *right now*, disable the account and rotate
+`AUTH_SECRET`. That invalidates every session at once — and remember it must be
+copied to each tool's `PORTAL_AUTH_SECRET`, or single sign-on stops working
+until it is.
+
+### If you are locked out
+
+The break-glass admin (`AUTH_USERNAME` / `AUTH_PASSWORD_HASH`) needs no
+database. It is a superuser with every tool, is never listed as a row, and
+cannot be edited from the UI. It is the way back from an empty user table, a
+demoted last administrator, or Postgres being down.
+
+The UI also refuses to remove the last active administrator, or to let you
+demote or disable yourself — but the break-glass account is what makes those
+guardrails recoverable rather than load-bearing.
 ## Sign in with Google
 
 Optional, and off until configured. It sits next to the password form rather
@@ -83,29 +136,29 @@ misconfigured or revoked.
    create an **OAuth client ID** of type *Web application*. Add
    `https://saas.skalable.fr/auth/google/callback` as an authorised redirect
    URI (and `http://localhost:3000/auth/google/callback` for local use). The
-   consent screen can stay in *Testing* with the operator's accounts listed as
-   test users — nothing here needs verification, because the only scopes are
+   consent screen can stay in *Testing* with your accounts listed as test
+   users — nothing here needs verification, because the only scopes are
    `openid email`.
-2. Set three values in `/srv/saas/shared/env` (or `.env` locally) and restart:
+2. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `/srv/saas/shared/env`
+   (or `.env` locally) and restart.
+3. Give each account a **Google email** in `/users`. That is the whole access
+   control: any Google account can complete the OAuth dance, and the email on
+   the row is what turns "has a Google account" into "is this user". An
+   account with no email set cannot sign in with Google; a disabled account
+   cannot sign in at all. Only addresses Google reports as verified are
+   matched.
 
-   ```
-   GOOGLE_CLIENT_ID=….apps.googleusercontent.com
-   GOOGLE_CLIENT_SECRET=…
-   GOOGLE_ALLOWED_EMAILS=hugo@skalable.fr,@skalable.fr
-   ```
+The break-glass admin has no row, so it gets its email from the environment:
+`AUTH_EMAIL`. Set it and you can sign in with Google before a single user
+exists.
 
-**`GOOGLE_ALLOWED_EMAILS` is the access control.** Any Google account can
-complete the OAuth dance; the allowlist is what turns "has a Google account"
-into "is us". Entries are exact addresses, or `@domain.tld` for everyone at a
-Workspace domain. An empty list keeps the button off — a configured client with
-nobody allowed must fail closed, not open. Only addresses Google reports as
-verified are compared against it.
-
-A Google sign-in mints the **same** `skalable_session` token as the password
-form, with the account's email as `user`. Nothing downstream changes: the
-tools keep verifying the cookie they already know, and `scripts/test-session-format.ts`
-still pins the format. `scripts/test-google-auth.ts` pins the gate itself —
-the allowlist and the ID-token claim checks — and runs in CI.
+A Google sign-in ends in **exactly** the session a password sign-in ends in —
+same `skalable_session` token, same `user` (the account's username, not the
+email), same `tools` and `admin` claims from the same row. Nothing downstream
+changes: the tools keep verifying the cookie they already know, and
+`scripts/test-session-format.ts` still pins the format.
+`scripts/test-google-auth.ts` pins the gate itself — the email matching and the
+ID-token claim checks — and runs in CI.
 
 Implementation notes, for whoever touches `lib/google-auth.ts` next: it is the
 OIDC authorization-code flow with PKCE and no dependencies. The `state` and
@@ -116,6 +169,7 @@ secret, which is the one case Google documents as not needing one — the
 issuer, audience, expiry and `email_verified` claims are checked instead. A
 token that arrived any other way (say, from a browser) would need the JWKS
 check; there is no such path.
+
 
 ## Sharing the session
 

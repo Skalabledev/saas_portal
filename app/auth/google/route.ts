@@ -20,16 +20,20 @@ import {
 export const dynamic = "force-dynamic";
 
 export function GET(request: NextRequest) {
+  // Not validated here -- that happens once, on the way back, in the callback.
+  // Carrying it raw means the return-URL allowlist has one place to be right.
+  const next = request.nextUrl.searchParams.get("next") ?? "";
+
   const config = googleConfig();
   if (!config) {
-    // Not configured is not an error the visitor can act on; the button is
-    // hidden in that state, so this is someone typing the URL by hand.
-    return NextResponse.redirect(portalUrl("/login?error=google_off", request.url));
+    // The button is hidden in this state, so this is a link from elsewhere --
+    // a tool's own login offers Google by pointing here. Land them on the
+    // password form, still aimed at where they were going.
+    const login = portalUrl("/login", request.url);
+    login.searchParams.set("error", "google_off");
+    if (next) login.searchParams.set("next", next);
+    return NextResponse.redirect(login);
   }
-
-  // Not validated here -- that happens once, on the way back, in the callback.
-  // Carrying it raw means the allowlist has one place to be right.
-  const next = request.nextUrl.searchParams.get("next") ?? "";
   const handshake = newHandshake(next);
 
   const response = NextResponse.redirect(authorizationUrl(config, handshake));

@@ -10,9 +10,11 @@
 //
 // The security-relevant decisions, in one place:
 //
-//   - Who may sign in is an allowlist of email addresses, GOOGLE_ALLOWED_EMAILS.
-//     Without it Google sign-in is OFF. Any Google account can complete the
-//     dance; only the allowlist turns "has a Google account" into "is us".
+//   - Who may sign in is decided by the user table, not here: a verified Google
+//     email has to match a row's `email` (or the break-glass admin's
+//     AUTH_EMAIL). Any Google account can complete the dance; that match is
+//     what turns "has a Google account" into "is this user". See
+//     lib/users.ts authenticateGoogle.
 //   - The ID token's signature is not checked. It arrives in the response to
 //     our own POST to Google's token endpoint, over TLS, authenticated with our
 //     client secret -- Google's own guidance is that a token obtained that way
@@ -48,17 +50,15 @@ export type GoogleConfig = {
 };
 
 /**
- * Off unless every piece is present -- and "every piece" includes the
- * allowlist, because a configured client with nobody allowed is safer than a
- * button that lets the world in. Read at call time, like lib/tools.ts, because
- * the standalone server gets its environment from systemd, not from the build.
+ * Off unless every piece is present. Read at call time, like lib/tools.ts,
+ * because the standalone server gets its environment from systemd, not from
+ * the build.
  */
 export function googleConfig(): GoogleConfig | null {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
   const base = process.env.APP_BASE_URL?.trim();
   if (!clientId || !clientSecret || !base) return null;
-  if (allowedEmails().length === 0) return null;
 
   let redirectUri: string;
   try {
@@ -88,33 +88,6 @@ export function googleSignInEnabled(): boolean {
  */
 export function portalUrl(path: string, requestUrl: string): URL {
   return new URL(path, process.env.APP_BASE_URL?.trim() || requestUrl);
-}
-
-/**
- * GOOGLE_ALLOWED_EMAILS, split and normalised. Entries are exact addresses, or
- * `@example.com` for every address at that domain.
- */
-export function allowedEmails(
-  raw = process.env.GOOGLE_ALLOWED_EMAILS,
-): string[] {
-  return (raw ?? "")
-    .split(/[\s,]+/)
-    .map((entry) => entry.trim().toLowerCase())
-    .filter(Boolean);
-}
-
-export function isAllowedEmail(
-  email: string,
-  allowed = allowedEmails(),
-): boolean {
-  const normalised = email.trim().toLowerCase();
-  const at = normalised.indexOf("@");
-  if (at < 1) return false;
-
-  const domain = normalised.slice(at);
-  return allowed.some((entry) =>
-    entry.startsWith("@") ? entry === domain : entry === normalised,
-  );
 }
 
 // --- the outbound leg -------------------------------------------------------
@@ -223,18 +196,17 @@ export type ValidationFailure =
   | "issuer"
   | "audience"
   | "expired"
-  | "unverified-email"
-  | "not-allowed";
+  | "unverified-email";
 
 /**
  * Claim checks on an ID token obtained straight from the token endpoint (see
  * the header comment on why that, and only that, makes skipping the signature
- * acceptable). Returns the email to sign in as, or the reason not to.
+ * acceptable). Returns the verified email, lowercased, or the reason not to.
+ * Whether that email belongs to anyone is the user store's question.
  */
 export function validateIdToken(
   claims: IdTokenClaims | null,
   clientId: string,
-  allowed: string[],
   now = Date.now(),
 ): { email: string } | { failure: ValidationFailure } {
   if (!claims) return { failure: "malformed" };
@@ -246,12 +218,9 @@ export function validateIdToken(
     return { failure: "expired" };
 
   // Google will happily assert an email the account holder has not proven they
-  // own. An allowlist keyed on unverified addresses is not an allowlist.
+  // own. Matching users on unverified addresses would let anyone claim one.
   if (typeof claims.email !== "string" || claims.email_verified !== true)
     return { failure: "unverified-email" };
 
-  const email = claims.email.trim().toLowerCase();
-  if (!isAllowedEmail(email, allowed)) return { failure: "not-allowed" };
-
-  return { email };
+  return { email: claims.email.trim().toLowerCase() };
 }
