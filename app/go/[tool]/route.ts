@@ -16,7 +16,7 @@ export async function GET(
   _request: NextRequest,
   ctx: RouteContext<"/go/[tool]">,
 ) {
-  await requireSession();
+  const principal = await requireSession();
 
   const { tool: id } = await ctx.params;
   const tool = getTool(id);
@@ -25,6 +25,12 @@ export async function GET(
   // the launcher: silently landing somewhere else is worse than being told the
   // destination does not exist.
   if (!tool?.url) notFound();
+
+  // Not granted reads as "no such link", deliberately. Distinguishing "exists
+  // but you may not" from "does not exist" tells someone probing these URLs
+  // which tools are worth attacking, and they cannot act on the difference
+  // either way. Grants come from requireSession(), so they are live.
+  if (!principal.tools.includes(tool.id)) notFound();
 
   redirect(tool.url);
 }

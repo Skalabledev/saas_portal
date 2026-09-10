@@ -71,6 +71,60 @@ sudo -u ubuntu nano /srv/saas/shared/env   # TOOL_CLIENTS_URL=https://...
 sudo systemctl restart saas-web
 ```
 
+## Users and permissions
+
+`/users` (administrators only) is where accounts are created and tool access is
+granted. It is backed by a Postgres table — the one thing this app owns.
+
+| | |
+|---|---|
+| Administrator | Manages users, and implicitly reaches **every** tool. |
+| Tool grants | Per-user list of tool ids from `lib/tools.ts`. |
+| Active | Unticking is preferred to deleting: the username stays taken. |
+
+Passwords are **generated in your browser**, not on the server. A
+server-generated password has to travel back somehow — a redirect URL, a flash
+cookie, a rendered page — and every one of those writes a live credential
+somewhere it does not belong. Only a scrypt hash is stored, so a password cannot
+be read back; reset it instead.
+
+### Why grants live in the token
+
+The tools check grants themselves. The launcher hiding a card is not the
+control — anyone can type `comm.skalable.fr` — so each session carries a `tools`
+claim, and each tool verifies its own id is in it.
+
+A tool that is signed in but not entitled sends the visitor to this launcher
+with `?denied=<id>`, never to the login page: they are not short of a session,
+and the login would hand them straight back in a loop.
+
+An **absent** `tools` claim means "no opinion, allow" — those tokens predate
+grants. An **empty array** is a real grant of nothing. That distinction is what
+lets the three apps deploy in any order without signing everyone out.
+
+### Revoking access
+
+Immediate here; eventually consistent at the tools. This portal re-reads the
+database on every request, so disabling an account or removing a tool bites on
+the user's next click. The tools have no database — their view is whatever the
+token said, for up to the session lifetime (7 days).
+
+To cut someone off everywhere *right now*, disable the account and rotate
+`AUTH_SECRET`. That invalidates every session at once — and remember it must be
+copied to each tool's `PORTAL_AUTH_SECRET`, or single sign-on stops working
+until it is.
+
+### If you are locked out
+
+The break-glass admin (`AUTH_USERNAME` / `AUTH_PASSWORD_HASH`) needs no
+database. It is a superuser with every tool, is never listed as a row, and
+cannot be edited from the UI. It is the way back from an empty user table, a
+demoted last administrator, or Postgres being down.
+
+The UI also refuses to remove the last active administrator, or to let you
+demote or disable yourself — but the break-glass account is what makes those
+guardrails recoverable rather than load-bearing.
+
 ## Sharing the session
 
 This portal is the front door for the whole estate: sign in here once and the

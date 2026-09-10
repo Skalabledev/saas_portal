@@ -16,7 +16,9 @@ DEPLOY_PUBKEY="${DEPLOY_PUBKEY:-}"
 echo "==> directories"
 sudo mkdir -p "${ROOT}"
 sudo chown ubuntu:ubuntu "${ROOT}"
-mkdir -p "${ROOT}/releases" "${ROOT}/bin" "${SHARED}"
+mkdir -p "${ROOT}/releases" "${ROOT}/bin" "${ROOT}/migrator" \
+         "${SHARED}" "${SHARED}/backups"
+chmod 750 "${SHARED}/backups"
 
 echo "==> environment file"
 if [ ! -f "${SHARED}/env" ]; then
@@ -28,7 +30,16 @@ if [ ! -f "${SHARED}/env" ]; then
 
 APP_BASE_URL=https://CHANGE_ME
 
-# Generate with: npx tsx scripts/auth-credentials.ts
+# The user store. Create the role and database first:
+#   sudo -u postgres psql -c "CREATE ROLE saas_portal LOGIN PASSWORD '...'"
+#   sudo -u postgres createdb -O saas_portal saas_portal
+# Connections from localhost use scram-sha-256, so the password is required.
+DATABASE_URL=postgresql://saas_portal:CHANGE_ME@127.0.0.1:5432/saas_portal
+
+# The break-glass administrator: a superuser with every tool that needs no
+# database at all. It is what gets you back in when the user table is empty, the
+# last admin has been demoted, or Postgres is down. Generate with:
+#   npx tsx scripts/auth-credentials.ts
 AUTH_USERNAME=CHANGE_ME
 AUTH_PASSWORD_HASH=CHANGE_ME
 AUTH_SECRET=CHANGE_ME

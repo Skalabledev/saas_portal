@@ -38,6 +38,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # app/generated/prisma is gitignored, so the client does not exist in a
+      # fresh checkout and the build fails without this.
+      - name: Generate Prisma client
+        run: npx prisma generate
+
       - name: Lint
         run: npx eslint
 
@@ -68,6 +73,25 @@ jobs:
           test -f release/server.js
           test -d release/.next/static
           du -sh release
+
+      # `prisma migrate deploy` has to run on the box, and the CLI is not
+      # self-contained: it requires @prisma/config and friends from a sibling
+      # node_modules. Ship a minimal tree pinned to the exact version resolved
+      # here. rsync only transfers deltas, so this costs bandwidth once and then
+      # only when the Prisma version changes.
+      - name: Assemble migrator
+        run: |
+          set -euo pipefail
+          PRISMA_VERSION=$(node -p "require('prisma/package.json').version")
+          echo "prisma $PRISMA_VERSION"
+          rm -rf migrator && mkdir -p migrator
+          cd migrator
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund --no-save "prisma@${PRISMA_VERSION}"
+          cd ..
+          cp -r prisma migrator/prisma
+          cp prisma.config.ts migrator/
+          test -f migrator/node_modules/prisma/build/index.js
 
       # Everything past this point needs the four repository secrets. They are
       # per-repository and cannot be copied from another repo -- see README.md,
@@ -101,10 +125,15 @@ jobs:
           RELEASE="${REMOTE_ROOT}/releases/${GITHUB_SHA}"
 
           $SSH "${VPS_USER}@${VPS_HOST}" \
-            "mkdir -p '${RELEASE}' '${REMOTE_ROOT}/bin'"
+            "mkdir -p '${RELEASE}' '${REMOTE_ROOT}/bin' '${REMOTE_ROOT}/migrator'"
 
           rsync -az --delete --rsh="$SSH" \
             release/ "${VPS_USER}@${VPS_HOST}:${RELEASE}/"
+
+          # No --delete: the migrator tree is shared across releases and only
+          # changes when the Prisma version does.
+          rsync -az --rsh="$SSH" \
+            migrator/ "${VPS_USER}@${VPS_HOST}:${REMOTE_ROOT}/migrator/"
 
           rsync -az --rsh="$SSH" \
             deploy/remote-deploy.sh "${VPS_USER}@${VPS_HOST}:${REMOTE_ROOT}/bin/"
