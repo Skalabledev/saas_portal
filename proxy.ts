@@ -28,7 +28,8 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the login page itself, Next's own static output, and the
-  // favicon.
-  matcher: ["/((?!login|_next/static|_next/image|favicon.ico).*)"],
+  // Everything except the login page itself, the Google sign-in round trip
+  // (which IS the login, for those who use it), Next's own static output, and
+  // the favicon.
+  matcher: ["/((?!login|auth/google|_next/static|_next/image|favicon.ico).*)"],
 };

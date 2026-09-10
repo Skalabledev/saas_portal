@@ -7,6 +7,8 @@ import { requireAdmin } from "@/lib/auth-actions";
 import {
   createUser,
   deleteUser,
+  emailProblem,
+  emailTaken,
   getUser,
   otherAdminCount,
   passwordProblem,
@@ -37,18 +39,27 @@ export async function createUserAction(formData: FormData) {
 
   const username = String(formData.get("username") ?? "");
   const displayName = String(formData.get("displayName") ?? "");
+  const email = String(formData.get("email") ?? "");
   const password = String(formData.get("password") ?? "");
 
-  const problem = usernameProblem(username) ?? passwordProblem(password);
+  const problem =
+    usernameProblem(username) ?? emailProblem(email) ?? passwordProblem(password);
   if (problem) back("/users", { error: problem, u: username });
 
   if (await usernameTaken(username)) {
     back("/users", { error: "That username is already taken.", u: username });
   }
+  if (await emailTaken(email)) {
+    back("/users", {
+      error: "That Google email already belongs to another account.",
+      u: username,
+    });
+  }
 
   await createUser({
     username,
     displayName,
+    email,
     password,
     isAdmin: boolFrom(formData, "isAdmin"),
     tools: toolsFrom(formData),
@@ -88,8 +99,18 @@ export async function updateAccessAction(formData: FormData) {
     });
   }
 
+  const email = String(formData.get("email") ?? "");
+  const emailIssue = emailProblem(email);
+  if (emailIssue) back(`/users/${id}`, { error: emailIssue });
+  if (await emailTaken(email, id)) {
+    back(`/users/${id}`, {
+      error: "That Google email already belongs to another account.",
+    });
+  }
+
   await updateUser(id, {
     displayName: String(formData.get("displayName") ?? ""),
+    email,
     isAdmin,
     isActive,
     tools: toolsFrom(formData),

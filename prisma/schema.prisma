@@ -22,6 +22,12 @@ model User {
 
   displayName String?
 
+  /// The Google account this user may sign in with, or null for password only.
+  /// Stored and compared lowercased, like username, for the same reason. It is
+  /// the entire access control for "Sign in with Google": a verified Google
+  /// email that matches no row is refused. See README, "Sign in with Google".
+  email String? @unique
+
   /// scrypt:<saltHex>:<hashHex>, the same format as AUTH_PASSWORD_HASH. The
   /// separator is ':' rather than '$' so that a value pasted into an env file
   /// cannot be mangled by shell interpolation -- see lib/auth.ts.

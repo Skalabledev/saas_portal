@@ -67,6 +67,11 @@ jobs:
       - name: Test session-token format contract
         run: npx tsx scripts/test-session-format.ts
 
+      # Who Google sign-in lets in is an allowlist plus claim checks on the ID
+      # token; a slip in either is "anyone with a Google account", silently.
+      - name: Test Google sign-in gate
+        run: npx tsx scripts/test-google-auth.ts
+
       - name: Build
         run: npm run build
 

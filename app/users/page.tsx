@@ -105,6 +105,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
                 </div>
                 <p className="mt-1 truncate text-[13px] text-muted-foreground">
                   {user.displayName ? `${user.displayName} · ` : ""}
+                  {user.email ? `${user.email} · ` : ""}
                   last seen {fmt(user.lastLoginAt)}
                 </p>
               </div>
@@ -153,6 +154,13 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
               <Input name="displayName" autoComplete="off" />
             </Field>
           </div>
+
+          <Field
+            label="Google email"
+            hint="Optional. Lets this account use “Continue with Google”. The password still works."
+          >
+            <Input name="email" type="email" autoComplete="off" />
+          </Field>
 
           <PasswordField
             required

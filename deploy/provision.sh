@@ -43,6 +43,15 @@ DATABASE_URL=postgresql://saas_portal:CHANGE_ME@127.0.0.1:5432/saas_portal
 AUTH_USERNAME=CHANGE_ME
 AUTH_PASSWORD_HASH=CHANGE_ME
 AUTH_SECRET=CHANGE_ME
+# Optional: the break-glass admin's Google account, for "Sign in with Google".
+AUTH_EMAIL=
+
+# "Sign in with Google". Off until both are set. The redirect URI to register
+# in the Google console is <APP_BASE_URL>/auth/google/callback. Who may sign
+# in this way is the Google email on each user in /users; the break-glass
+# admin's is AUTH_EMAIL above.
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
 
 # Makes the session cookie visible to every *.skalable.fr tool. Harmless on its
 # own -- a tool only acts on it once it is taught to read this cookie name with

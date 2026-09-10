@@ -85,6 +85,18 @@ export default async function EditUserPage({
             />
           </Field>
 
+          <Field
+            label="Google email"
+            hint="Optional. Lets this account use “Continue with Google”. Clear it to make the account password-only."
+          >
+            <Input
+              name="email"
+              type="email"
+              defaultValue={user.email ?? ""}
+              autoComplete="off"
+            />
+          </Field>
+
           <div className="flex flex-col gap-3 border-t pt-5">
             <span className="font-mono text-[10.5px] tracking-[0.16em] text-subtle uppercase">
               Tools

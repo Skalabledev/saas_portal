@@ -20,6 +20,8 @@ export type UserRecord = {
   id: string;
   username: string;
   displayName: string | null;
+  /** The Google account that may sign in as this user, if any. */
+  email: string | null;
   isAdmin: boolean;
   isActive: boolean;
   tools: string[];
@@ -44,6 +46,26 @@ export function usernameProblem(raw: string): string | null {
   if (name.length > 32) return "Username must be at most 32 characters.";
   if (!USERNAME_RE.test(name)) {
     return "Use letters, digits, dot, dash or underscore; start and end with a letter or digit.";
+  }
+  return null;
+}
+
+/** Same rule as usernames, for the same reason: one account per address. */
+export function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+// Deliberately loose. This is not validating what Google will accept -- Google
+// already did -- only refusing values that cannot be an address at all, so a
+// typo like "hugo@" does not sit on a row forever matching nothing.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Null when acceptable. An empty value is acceptable: it means password only. */
+export function emailProblem(raw: string): string | null {
+  const email = normalizeEmail(raw);
+  if (!email) return null;
+  if (email.length > 254 || !EMAIL_RE.test(email)) {
+    return "That does not look like an email address.";
   }
   return null;
 }
@@ -79,11 +101,22 @@ export function sanitizeTools(tools: string[]): string[] {
 // demoted last admin, or Postgres being down cannot lock you out of your own
 // estate. It is never listed as a row and cannot be edited from the UI.
 
-function envAdmin(): { username: string; hash: string } | null {
+function envAdmin(): {
+  username: string;
+  hash: string;
+  email: string | null;
+} | null {
   const username = process.env.AUTH_USERNAME;
   const hash = process.env.AUTH_PASSWORD_HASH;
   if (!username || !hash) return null;
-  return { username: normalizeUsername(username), hash };
+  // AUTH_EMAIL lets the break-glass admin sign in with Google too, since it has
+  // no row to carry an email. Optional; unset means password only.
+  const email = process.env.AUTH_EMAIL?.trim();
+  return {
+    username: normalizeUsername(username),
+    hash,
+    email: email ? normalizeEmail(email) : null,
+  };
 }
 
 export function envAdminUsername(): string | null {
@@ -123,6 +156,44 @@ export async function authenticate(
   await db()
     .user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
     // A failed bookkeeping write must not fail the login.
+    .catch(() => undefined);
+
+  return principalFor(user);
+}
+
+/**
+ * Who a verified Google email belongs to, or null.
+ *
+ * The caller has already established that Google vouches for the address (see
+ * lib/google-auth.ts validateIdToken); this only answers "and is that one of
+ * ours?". There is no password to check and nothing to time-pad: the outcome
+ * is a redirect either way, and an attacker would need the Google account
+ * itself before knowing which addresses are on file bought them anything.
+ *
+ * The break-glass admin is matched first and without the database, for the
+ * same reason authenticate() does it.
+ */
+export async function authenticateGoogle(
+  rawEmail: string,
+): Promise<Principal | null> {
+  const email = normalizeEmail(rawEmail);
+  if (!email) return null;
+
+  const env = envAdmin();
+  if (env?.email && env.email === email) {
+    return {
+      username: env.username,
+      isAdmin: true,
+      tools: allToolIds(),
+      source: "env",
+    };
+  }
+
+  const user = await db().user.findUnique({ where: { email } });
+  if (!user || !user.isActive) return null;
+
+  await db()
+    .user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
     .catch(() => undefined);
 
   return principalFor(user);
@@ -177,6 +248,7 @@ export async function listUsers(): Promise<UserRecord[]> {
       id: true,
       username: true,
       displayName: true,
+      email: true,
       isAdmin: true,
       isActive: true,
       tools: true,
@@ -184,6 +256,18 @@ export async function listUsers(): Promise<UserRecord[]> {
       lastLoginAt: true,
     },
   });
+}
+
+/** Whether another account already owns this Google email. */
+export async function emailTaken(
+  rawEmail: string,
+  exceptId?: string,
+): Promise<boolean> {
+  const email = normalizeEmail(rawEmail);
+  if (!email) return false;
+  if (envAdmin()?.email === email) return true;
+  const existing = await db().user.findUnique({ where: { email } });
+  return existing !== null && existing.id !== exceptId;
 }
 
 export async function usernameTaken(rawUsername: string): Promise<boolean> {
@@ -196,6 +280,7 @@ export async function usernameTaken(rawUsername: string): Promise<boolean> {
 export async function createUser(input: {
   username: string;
   displayName?: string | null;
+  email?: string | null;
   password: string;
   isAdmin: boolean;
   tools: string[];
@@ -204,6 +289,7 @@ export async function createUser(input: {
     data: {
       username: normalizeUsername(input.username),
       displayName: input.displayName?.trim() || null,
+      email: input.email ? normalizeEmail(input.email) || null : null,
       passwordHash: hashPassword(input.password),
       isAdmin: input.isAdmin,
       tools: sanitizeTools(input.tools),
@@ -212,6 +298,7 @@ export async function createUser(input: {
       id: true,
       username: true,
       displayName: true,
+      email: true,
       isAdmin: true,
       isActive: true,
       tools: true,
@@ -225,6 +312,7 @@ export async function updateUser(
   id: string,
   data: {
     displayName?: string | null;
+    email?: string | null;
     isAdmin?: boolean;
     isActive?: boolean;
     tools?: string[];
@@ -235,6 +323,9 @@ export async function updateUser(
     data: {
       ...(data.displayName !== undefined
         ? { displayName: data.displayName?.trim() || null }
+        : {}),
+      ...(data.email !== undefined
+        ? { email: data.email ? normalizeEmail(data.email) || null : null }
         : {}),
       ...(data.isAdmin !== undefined ? { isAdmin: data.isAdmin } : {}),
       ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
@@ -261,6 +352,7 @@ export async function getUser(id: string): Promise<UserRecord | null> {
       id: true,
       username: true,
       displayName: true,
+      email: true,
       isAdmin: true,
       isActive: true,
       tools: true,
