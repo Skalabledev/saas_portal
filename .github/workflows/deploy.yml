@@ -72,6 +72,12 @@ jobs:
       - name: Test Google sign-in gate
         run: npx tsx scripts/test-google-auth.ts
 
+      # The recovery link is a credential sent by email. What is pinned is the
+      # part that decides whether it can be forged or guessed: the token shape,
+      # the hash that is stored instead of it, and the on/off gate.
+      - name: Test password recovery
+        run: npx tsx scripts/test-password-reset.ts
+
       - name: Build
         run: npm run build
 

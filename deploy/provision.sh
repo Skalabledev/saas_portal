@@ -53,6 +53,13 @@ AUTH_EMAIL=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 
+# Password recovery by email. Off until both are set. Sends through the OVH
+# mailbox over SMTP, same MAIL_* names as the CRM; the link is built on
+# APP_BASE_URL. Who can recover is whoever has an email on their row in /users.
+MAIL_ADDRESS=
+MAIL_PASSWORD=
+MAIL_FROM_NAME=Skalable
+
 # Makes the session cookie visible to every *.skalable.fr tool. Harmless on its
 # own -- a tool only acts on it once it is taught to read this cookie name with
 # this AUTH_SECRET. See README.md, "Sharing the session".
