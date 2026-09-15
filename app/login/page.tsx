@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Sign in" };
 
 const ERRORS: Record<string, string> = {
-  invalid: "Incorrect username or password.",
+  invalid: "Incorrect email or password.",
   throttled: "Too many attempts. Wait a few minutes and try again.",
   // From app/auth/google/*. Only "not allowed" names a cause the visitor can
   // recognise -- it is them, on the wrong account. The rest is one message:
@@ -48,7 +48,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
 
   const error = ERRORS[one(params.error) ?? ""];
   const notice = NOTICES[one(params.reset) ?? ""];
-  const username = one(params.u) ?? "";
+  const identifier = one(params.u) ?? "";
   const next = one(params.next) ?? "";
 
   // Already signed in? Go straight where they were headed. This is the case
@@ -130,11 +130,20 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       <form action={login} className={google ? "mt-6 flex flex-col gap-6" : "mt-8 flex flex-col gap-6"}>
         <input type="hidden" name="next" value={next} />
 
-        <Field label="Username">
+        {/* Labelled "Email", and that is what people should type -- but a
+            username is accepted too, because the break-glass admin has only
+            AUTH_USERNAME and an account can exist without an address. So the
+            input is type="text", not type="email": the browser would refuse
+            a username before the server ever saw it. autoComplete stays
+            "username" -- that is the token password managers key the saved
+            login on, whatever the field is called. */}
+        <Field label="Email">
           <Input
-            name="username"
-            defaultValue={username}
+            name="identifier"
+            defaultValue={identifier}
             autoComplete="username"
+            inputMode="email"
+            spellCheck={false}
             autoFocus={!google}
             required
           />

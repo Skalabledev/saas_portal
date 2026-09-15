@@ -46,7 +46,10 @@ function throttled(key: string, max = MAX_ATTEMPTS): boolean {
 }
 
 export async function login(formData: FormData) {
-  const user = String(formData.get("username") ?? "");
+  // An email address or a username; lib/users.ts authenticate() tells them
+  // apart. The form asks for the email, but see identifierLookup for why a
+  // username still has to work.
+  const user = String(formData.get("identifier") ?? "");
   const password = String(formData.get("password") ?? "");
   const next = String(formData.get("next") ?? "");
 

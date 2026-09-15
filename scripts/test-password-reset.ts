@@ -16,10 +16,11 @@ import {
   looksLikeResetToken,
   newResetToken,
   passwordRecoveryEnabled,
-  recoveryLookup,
   resetEmail,
   resetLink,
 } from "../lib/password-reset";
+import { hashPassword } from "../lib/auth";
+import { authenticate, identifierLookup } from "../lib/users";
 
 let failures = 0;
 const check = (label: string, ok: boolean) => {
@@ -68,19 +69,41 @@ check("email names the account", mail.text.includes('"hugo"'));
 check("email carries the link", mail.text.includes("https://saas.skalable.fr/reset-password?token=x"));
 check("email says how long it lasts", mail.text.includes("60 minutes"));
 
-// --- the lookup ---------------------------------------------------------------
+// --- the lookup (shared with the login form) ----------------------------------
 
 check(
   "an address is looked up by email, lowercased and trimmed",
-  JSON.stringify(recoveryLookup("  Hugo@Skalable.FR ")) ===
+  JSON.stringify(identifierLookup("  Hugo@Skalable.FR ")) ===
     JSON.stringify({ email: "hugo@skalable.fr" }),
 );
 check(
   "anything else is looked up by username, lowercased and trimmed",
-  JSON.stringify(recoveryLookup(" Hugo ")) === JSON.stringify({ username: "hugo" }),
+  JSON.stringify(identifierLookup(" Hugo ")) === JSON.stringify({ username: "hugo" }),
 );
-check("blank => nothing to look up", recoveryLookup("   ") === null);
-check("absurdly long => nothing to look up", recoveryLookup("a".repeat(300)) === null);
+check("blank => nothing to look up", identifierLookup("   ") === null);
+check("absurdly long => nothing to look up", identifierLookup("a".repeat(300)) === null);
+
+// --- the break-glass admin signs in by email too -------------------------------
+// The one authenticate() path with no database behind it. A row-backed user
+// is one findUnique on whichever column identifierLookup picked.
+
+// (a function, not top-level await: tsx compiles these scripts as CommonJS)
+async function envAdminChecks() {
+  const env = process.env;
+  env.AUTH_USERNAME = "Root";
+  env.AUTH_PASSWORD_HASH = hashPassword("correct horse battery");
+  env.AUTH_EMAIL = "Root@Skalable.fr";
+
+  const byName = await authenticate("root", "correct horse battery");
+  check("env admin by username", byName?.username === "root" && byName.source === "env");
+  const byEmail = await authenticate(" ROOT@skalable.fr ", "correct horse battery");
+  check("env admin by AUTH_EMAIL, normalised", byEmail?.username === "root" && byEmail.source === "env");
+  check(
+    "env admin by email, wrong password => refused",
+    (await authenticate("root@skalable.fr", "wrong horse battery")) === null,
+  );
+  check("blank identifier => refused", (await authenticate("   ", "correct horse battery")) === null);
+}
 
 // --- the configuration gate ---------------------------------------------------
 
@@ -103,8 +126,10 @@ check("no APP_BASE_URL => off (the link could not be right)", !passwordRecoveryE
 
 // --- verdict ------------------------------------------------------------------
 
-if (failures > 0) {
-  console.error(`\n${failures} check(s) failed`);
-  process.exit(1);
-}
-console.log("\nall checks passed");
+envAdminChecks().then(() => {
+  if (failures > 0) {
+    console.error(`\n${failures} check(s) failed`);
+    process.exit(1);
+  }
+  console.log("\nall checks passed");
+});

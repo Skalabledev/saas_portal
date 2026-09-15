@@ -157,7 +157,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
 
           <Field
             label="Email"
-            hint="Optional. Lets this account use “Continue with Google”, and is where a “Forgot your password?” link is sent. The password still works."
+            hint="Optional. What this account signs in with -- by password or with “Continue with Google” -- and where a “Forgot your password?” link is sent. Without one, the account signs in with its username."
           >
             <Input name="email" type="email" autoComplete="off" />
           </Field>

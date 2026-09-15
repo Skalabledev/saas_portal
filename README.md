@@ -40,7 +40,7 @@ find out. Google sign-in is off locally unless you fill in the `GOOGLE_*` block
 | Route | What it does |
 |---|---|
 | `/` | The launcher. Requires a session. |
-| `/login` | The password form, and the "Continue with Google" button when that is configured. Unauthenticated. |
+| `/login` | Email (or username) and password, and the "Continue with Google" button when that is configured. Unauthenticated. |
 | `/auth/google` | Starts a Google sign-in; `/auth/google/callback` finishes it. Unauthenticated, being the login. |
 | `/forgot-password` | Asks for a username or email and mails a recovery link. `/reset-password?token=…` is where the link lands. Both unauthenticated, being for people who cannot log in. |
 | `/go/<tool>` | Re-checks the session, then redirects to that tool. 404 if the tool is unknown or has no address yet. |
@@ -85,6 +85,7 @@ granted. It is backed by a Postgres table — the one thing this app owns.
 
 | | |
 |---|---|
+| Email | What the account signs in with, by password or with Google, and where a recovery link goes. The login form asks for it, but the **username** is accepted there too: the break-glass admin has only one, and so does an account created without an address. |
 | Administrator | Manages users, and implicitly reaches **every** tool. |
 | Tool grants | Per-user list of tool ids from `lib/tools.ts`. |
 | Active | Unticking is preferred to deleting: the username stays taken. |
@@ -125,7 +126,8 @@ until it is.
 
 The break-glass admin (`AUTH_USERNAME` / `AUTH_PASSWORD_HASH`) needs no
 database. It is a superuser with every tool, is never listed as a row, and
-cannot be edited from the UI. It is the way back from an empty user table, a
+cannot be edited from the UI. It signs in with `AUTH_USERNAME`, or with
+`AUTH_EMAIL` when that is set. It is the way back from an empty user table, a
 demoted last administrator, or Postgres being down.
 
 The UI also refuses to remove the last active administrator, or to let you

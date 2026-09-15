@@ -31,7 +31,7 @@ import { createHash, randomBytes } from "crypto";
 import { db } from "@/lib/prisma";
 import { hashPassword } from "@/lib/auth";
 import { mailEnabled } from "@/lib/mail";
-import { envAdminUsername, normalizeEmail, normalizeUsername } from "@/lib/users";
+import { envAdminUsername, identifierLookup } from "@/lib/users";
 
 export const RESET_TOKEN_TTL_SECONDS = 60 * 60; // 1 hour
 
@@ -113,21 +113,6 @@ export function resetEmail(input: {
 // --- the database side --------------------------------------------------------
 
 /**
- * Who the request form names: a username or an email address, normalised
- * the way the two columns are stored. Both are lowercased, so one rule covers
- * both; the "@" decides which column is looked up.
- */
-export function recoveryLookup(
-  raw: string,
-): { username: string } | { email: string } | null {
-  const value = raw.trim();
-  if (!value || value.length > 254) return null;
-  return value.includes("@")
-    ? { email: normalizeEmail(value) }
-    : { username: normalizeUsername(value) };
-}
-
-/**
  * Mints a token for the account the identifier names, if there is one, it is
  * active, and it has an email to send to. Returns what the email needs, or
  * null -- and the caller must behave identically in both cases.
@@ -135,7 +120,8 @@ export function recoveryLookup(
 export async function beginPasswordReset(
   rawIdentifier: string,
 ): Promise<{ username: string; email: string; token: string } | null> {
-  const where = recoveryLookup(rawIdentifier);
+  // The same rule the login form uses: an "@" means email, else username.
+  const where = identifierLookup(rawIdentifier);
   if (!where) return null;
 
   // The break-glass admin has no row, so a lookup by its username would find

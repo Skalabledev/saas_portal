@@ -71,6 +71,23 @@ export function emailProblem(raw: string): string | null {
   return null;
 }
 
+/**
+ * What a sign-in or recovery form names: an email address or a username,
+ * normalised the way the two columns are stored. Both are lowercased, so one
+ * rule covers both; the "@" decides which column is looked up. The login form
+ * asks for the email, but a username still works -- the break-glass admin has
+ * only a username, and so does any account created without an address.
+ */
+export function identifierLookup(
+  raw: string,
+): { username: string } | { email: string } | null {
+  const value = raw.trim();
+  if (!value || value.length > 254) return null;
+  return value.includes("@")
+    ? { email: normalizeEmail(value) }
+    : { username: normalizeUsername(value) };
+}
+
 const MIN_PASSWORD = 12;
 
 export function passwordProblem(password: string): string | null {
@@ -127,25 +144,39 @@ export function envAdminUsername(): string | null {
 // --- authentication ----------------------------------------------------------
 
 /**
- * Verifies credentials and returns who they belong to, or null.
+ * Verifies credentials and returns who they belong to, or null. The first
+ * argument is whatever the form was given: an email address or a username,
+ * see identifierLookup.
  *
  * The break-glass admin is checked first and without touching the database, so
- * it still works when Postgres does not.
+ * it still works when Postgres does not. It answers to AUTH_USERNAME and, when
+ * set, to AUTH_EMAIL -- the same address it uses for Google sign-in.
  */
 export async function authenticate(
-  rawUsername: string,
+  rawIdentifier: string,
   password: string,
 ): Promise<Principal | null> {
-  const username = normalizeUsername(rawUsername);
+  const where = identifierLookup(rawIdentifier);
+  if (!where) {
+    // Nothing to look up, but spend the hash anyway so a blank form costs
+    // the same as a wrong password.
+    verifyPassword(password, DUMMY_HASH);
+    return null;
+  }
 
   const env = envAdmin();
-  if (env && env.username === username) {
+  const isEnvAdmin =
+    env &&
+    ("username" in where
+      ? env.username === where.username
+      : env.email !== null && env.email === where.email);
+  if (env && isEnvAdmin) {
     return verifyPassword(password, env.hash)
-      ? { username, isAdmin: true, tools: allToolIds(), source: "env" }
+      ? { username: env.username, isAdmin: true, tools: allToolIds(), source: "env" }
       : null;
   }
 
-  const user = await db().user.findUnique({ where: { username } });
+  const user = await db().user.findUnique({ where });
   // Verify a hash even when there is no such user, so "no account" and "wrong
   // password" cost the same. scryptSync is the expensive part, and skipping it
   // is exactly what makes username enumeration possible.
