@@ -3,9 +3,13 @@
 The launcher behind **saas.skalable.fr**: one login, then a board of every
 Skalable tool with a link into each one.
 
-It owns no data. There is no database, no uploads directory, nothing to back up
-— the tool list is `lib/tools.ts` and the session is a signed cookie. That is
-deliberate: a launcher that can lose state is a launcher you have to operate.
+It owns one thing: the user table — who may sign in, which tools they reach,
+and the email that vouches for them for Google sign-in and password recovery.
+Everything else is deliberately stateless: the tool list is `lib/tools.ts`,
+the session is a signed cookie, and there is no uploads directory. That one
+Postgres database is small enough that `remote-deploy.sh` dumps it before every
+migration (`/srv/saas/shared/backups`, last ten kept); see "Users and
+permissions".
 
 Styled from the Skalable design system — the `skalable-design-system` skill,
 whose source of truth is `skalable-web-centdeux/src/app/globals.css`. This app
