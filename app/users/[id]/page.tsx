@@ -86,8 +86,8 @@ export default async function EditUserPage({
           </Field>
 
           <Field
-            label="Google email"
-            hint="Optional. Lets this account use “Continue with Google”. Clear it to make the account password-only."
+            label="Email"
+            hint="Optional. Lets this account use “Continue with Google”, and is where a “Forgot your password?” link is sent. Clear it to make the account password-only, with no recovery except this page."
           >
             <Input
               name="email"

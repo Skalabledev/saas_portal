@@ -156,8 +156,8 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
           </div>
 
           <Field
-            label="Google email"
-            hint="Optional. Lets this account use “Continue with Google”. The password still works."
+            label="Email"
+            hint="Optional. Lets this account use “Continue with Google”, and is where a “Forgot your password?” link is sent. The password still works."
           >
             <Input name="email" type="email" autoComplete="off" />
           </Field>

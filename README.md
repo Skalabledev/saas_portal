@@ -38,6 +38,7 @@ find out. Google sign-in is off locally unless you fill in the `GOOGLE_*` block
 | `/` | The launcher. Requires a session. |
 | `/login` | The password form, and the "Continue with Google" button when that is configured. Unauthenticated. |
 | `/auth/google` | Starts a Google sign-in; `/auth/google/callback` finishes it. Unauthenticated, being the login. |
+| `/forgot-password` | Asks for a username or email and mails a recovery link. `/reset-password?token=…` is where the link lands. Both unauthenticated, being for people who cannot log in. |
 | `/go/<tool>` | Re-checks the session, then redirects to that tool. 404 if the tool is unknown or has no address yet. |
 
 `/go/<tool>` exists so the short links are stable and shareable: a tool can move
@@ -141,7 +142,7 @@ misconfigured or revoked.
    `openid email`.
 2. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `/srv/saas/shared/env`
    (or `.env` locally) and restart.
-3. Give each account a **Google email** in `/users`. That is the whole access
+3. Give each account an **email** in `/users`. That is the whole access
    control: any Google account can complete the OAuth dance, and the email on
    the row is what turns "has a Google account" into "is this user". An
    account with no email set cannot sign in with Google; a disabled account
@@ -170,6 +171,40 @@ issuer, audience, expiry and `email_verified` claims are checked instead. A
 token that arrived any other way (say, from a browser) would need the JWKS
 check; there is no such path.
 
+
+## Password recovery
+
+Optional, and off until configured — the login page shows no "Forgot your
+password?" without it. A visitor types their username or email, and if an
+active account with an email on file matches, that address gets a link to
+`/reset-password?token=…` that works once, for an hour. The form says the same
+thing whether or not anything matched, and the mail goes out after the
+response, so neither the wording nor the timing tells anyone which usernames
+exist.
+
+1. Set `MAIL_ADDRESS` and `MAIL_PASSWORD` in `/srv/saas/shared/env` (or `.env`
+   locally) and restart. They are the estate's OVH mailbox, the same variables
+   the CRM sends with; `MAIL_FROM_NAME`, `MAIL_USER` and `MAIL_SMTP_*` are
+   optional overrides, defaulting to `ssl0.ovh.net:465`. `APP_BASE_URL` must
+   be the origin the browser sees, since it is what the link is built on.
+2. Give each account an **email** in `/users`. It is the same field "Sign in
+   with Google" keys on, and it is the entire access control: whoever reads
+   that mailbox can take the account. An account with no email has no recovery
+   path except an administrator resetting it in `/users` — on purpose.
+
+The break-glass admin is **not** recoverable by mail. Its password is
+`AUTH_PASSWORD_HASH` in the environment, and the point of the account is to
+work when the database does not; regenerate it with
+`npx tsx scripts/auth-credentials.ts` instead.
+
+Only the token's SHA-256 is stored (`User.resetTokenHash`), so a database
+read or a backup does not contain a working link. A new request replaces the
+previous token; a completed reset clears it. A completed reset does **not**
+sign out existing sessions — the cookie is stateless, so there is nothing to
+revoke, exactly as with an admin reset. `scripts/test-password-reset.ts` pins
+the token format, the link, the lookup normalisation and the configuration
+gate, and runs in CI. Delivery failures are logged, not shown: telling the
+visitor the mail bounced would tell them the account exists.
 
 ## Sharing the session
 

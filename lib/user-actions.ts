@@ -51,7 +51,7 @@ export async function createUserAction(formData: FormData) {
   }
   if (await emailTaken(email)) {
     back("/users", {
-      error: "That Google email already belongs to another account.",
+      error: "That email already belongs to another account.",
       u: username,
     });
   }
@@ -104,7 +104,7 @@ export async function updateAccessAction(formData: FormData) {
   if (emailIssue) back(`/users/${id}`, { error: emailIssue });
   if (await emailTaken(email, id)) {
     back(`/users/${id}`, {
-      error: "That Google email already belongs to another account.",
+      error: "That email already belongs to another account.",
     });
   }
 

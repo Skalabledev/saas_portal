@@ -4,8 +4,10 @@ import { cookies } from "next/headers";
 import { login } from "@/lib/auth-actions";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { googleSignInEnabled } from "@/lib/google-auth";
+import { passwordRecoveryEnabled } from "@/lib/password-reset";
 import { resolveReturnUrl, toolForReturnUrl } from "@/lib/return-url";
 import { currentPrincipal } from "@/lib/users";
+import { AuthCard, AuthFootLink } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
 import { ButtonAnchor } from "@/components/ui/button-link";
 import { Field, Input } from "@/components/ui/field";
@@ -34,12 +36,18 @@ const ERRORS: Record<string, string> = {
   revoked: "That account is no longer active. Ask an administrator.",
 };
 
+const NOTICES: Record<string, string> = {
+  // From /reset-password, once the new password is in.
+  done: "Password changed. Sign in with the new one.",
+};
+
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const params = await searchParams;
   const one = (v: string | string[] | undefined) =>
     Array.isArray(v) ? v[0] : v;
 
   const error = ERRORS[one(params.error) ?? ""];
+  const notice = NOTICES[one(params.reset) ?? ""];
   const username = one(params.u) ?? "";
   const next = one(params.next) ?? "";
 
@@ -61,92 +69,97 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const destination = toolForReturnUrl(next);
   const google = googleSignInEnabled();
   const googleHref = `/auth/google${next ? `?next=${encodeURIComponent(next)}` : ""}`;
+  const recovery = passwordRecoveryEnabled();
 
   return (
-    // The grid overlay gives the otherwise empty page the same schematic ground
-    // as the marketing site's hero.
-    <div className="grid-bg relative -my-[clamp(2.5rem,5vw,4.5rem)] flex min-h-[70vh] items-center justify-center py-20">
-      <div className="w-full max-w-[420px] bg-card p-8 shadow-[inset_0_0_0_1px_var(--border)] sm:p-10">
-        <p className="font-mono text-[10.5px] tracking-[0.16em] text-subtle uppercase">
-          Restricted
-        </p>
-        <h1 className="mt-3 font-heading text-[2rem] leading-[1.02] font-bold tracking-tight">
-          Sign in
-        </h1>
-        <p className="mt-3 text-[15px] text-muted-foreground">
-          {destination ? (
-            <>
-              Sign in to continue to{" "}
-              <span className="text-foreground">{destination.name}</span>.
-            </>
-          ) : (
-            "One door to every Skalable tool. Past here are live client and publishing systems."
-          )}
-        </p>
-
-        {/* Naming the host you are about to be handed to, not just the tool.
-            The visitor arrived here by being redirected off another site, so
-            showing where they end up is worth four words of chrome. */}
-        {destination?.host ? (
-          <p className="mt-2 font-mono text-[10.5px] tracking-[0.14em] text-subtle uppercase">
-            {destination.host}
-          </p>
-        ) : null}
-
-        {error ? (
-          <Notice tone="error" label="Rejected" className="mt-7">
-            {error}
-          </Notice>
-        ) : null}
-
-        {/* Google first when it is on: it is the sign-in that names a person
-            rather than a shared password, and the one the operator set up on
-            purpose. A plain anchor, not a form -- the target is another
-            origin, and ButtonAnchor exists for exactly that. */}
-        {google ? (
+    <AuthCard
+      eyebrow="Restricted"
+      title="Sign in"
+      intro={
+        destination ? (
           <>
-            <ButtonAnchor href={googleHref} variant="ghost" className="mt-8 w-full">
-              <GoogleMark />
-              Continue with Google
-            </ButtonAnchor>
-            <div className="mt-6 flex items-center gap-4">
-              <span className="h-px flex-1 bg-border" />
-              <span className="font-mono text-[10.5px] tracking-[0.16em] text-subtle uppercase">
-                or with the password
-              </span>
-              <span className="h-px flex-1 bg-border" />
-            </div>
+            Sign in to continue to{" "}
+            <span className="text-foreground">{destination.name}</span>.
           </>
-        ) : null}
+        ) : (
+          "One door to every Skalable tool. Past here are live client and publishing systems."
+        )
+      }
+    >
+      {/* Naming the host you are about to be handed to, not just the tool.
+          The visitor arrived here by being redirected off another site, so
+          showing where they end up is worth four words of chrome. */}
+      {destination?.host ? (
+        <p className="mt-2 font-mono text-[10.5px] tracking-[0.14em] text-subtle uppercase">
+          {destination.host}
+        </p>
+      ) : null}
 
-        <form action={login} className={google ? "mt-6 flex flex-col gap-6" : "mt-8 flex flex-col gap-6"}>
-          <input type="hidden" name="next" value={next} />
+      {notice ? (
+        <Notice tone="success" label="Done" className="mt-7">
+          {notice}
+        </Notice>
+      ) : null}
 
-          <Field label="Username">
-            <Input
-              name="username"
-              defaultValue={username}
-              autoComplete="username"
-              autoFocus={!google}
-              required
-            />
-          </Field>
+      {error ? (
+        <Notice tone="error" label="Rejected" className="mt-7">
+          {error}
+        </Notice>
+      ) : null}
 
-          <Field label="Password">
-            <Input
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-            />
-          </Field>
+      {/* Google first when it is on: it is the sign-in that names a person
+          rather than a shared password, and the one the operator set up on
+          purpose. A plain anchor, not a form -- the target is another
+          origin, and ButtonAnchor exists for exactly that. */}
+      {google ? (
+        <>
+          <ButtonAnchor href={googleHref} variant="ghost" className="mt-8 w-full">
+            <GoogleMark />
+            Continue with Google
+          </ButtonAnchor>
+          <div className="mt-6 flex items-center gap-4">
+            <span className="h-px flex-1 bg-border" />
+            <span className="font-mono text-[10.5px] tracking-[0.16em] text-subtle uppercase">
+              or with the password
+            </span>
+            <span className="h-px flex-1 bg-border" />
+          </div>
+        </>
+      ) : null}
 
-          <Button type="submit" className="mt-1 w-full">
-            Sign in
-          </Button>
-        </form>
-      </div>
-    </div>
+      <form action={login} className={google ? "mt-6 flex flex-col gap-6" : "mt-8 flex flex-col gap-6"}>
+        <input type="hidden" name="next" value={next} />
+
+        <Field label="Username">
+          <Input
+            name="username"
+            defaultValue={username}
+            autoComplete="username"
+            autoFocus={!google}
+            required
+          />
+        </Field>
+
+        <Field label="Password">
+          <Input
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+          />
+        </Field>
+
+        <Button type="submit" className="mt-1 w-full">
+          Sign in
+        </Button>
+      </form>
+
+      {/* Only when there is a mailbox to send from: a link to a form that
+          can only say "not set up" is a worse experience than no link. */}
+      {recovery ? (
+        <AuthFootLink href="/forgot-password">Forgot your password?</AuthFootLink>
+      ) : null}
+    </AuthCard>
   );
 }
 

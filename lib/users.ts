@@ -20,7 +20,8 @@ export type UserRecord = {
   id: string;
   username: string;
   displayName: string | null;
-  /** The Google account that may sign in as this user, if any. */
+  /** The Google account that may sign in as this user, and where a password
+   *  recovery link goes. Null means password only, and no recovery by mail. */
   email: string | null;
   isAdmin: boolean;
   isActive: boolean;

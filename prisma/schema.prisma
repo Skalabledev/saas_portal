@@ -22,10 +22,13 @@ model User {
 
   displayName String?
 
-  /// The Google account this user may sign in with, or null for password only.
-  /// Stored and compared lowercased, like username, for the same reason. It is
-  /// the entire access control for "Sign in with Google": a verified Google
-  /// email that matches no row is refused. See README, "Sign in with Google".
+  /// The address that vouches for this user, or null for password only. Two
+  /// jobs: it is the Google account that may sign in as them, and it is where
+  /// a password-recovery link goes. Stored and compared lowercased, like
+  /// username, for the same reason. It is the entire access control for both
+  /// flows: a verified Google email that matches no row is refused, and an
+  /// account with no email cannot recover its password -- only an admin can
+  /// reset it. See README, "Sign in with Google" and "Password recovery".
   email String? @unique
 
   /// scrypt:<saltHex>:<hashHex>, the same format as AUTH_PASSWORD_HASH. The
@@ -47,6 +50,13 @@ model User {
   /// the catalogue lives in code, so a foreign key would point at nothing, and
   /// a tool being retired should not require a data migration.
   tools String[]
+
+  /// Password recovery. The link in the email carries a random token; only
+  /// its SHA-256 lands here, so reading the table does not hand anyone a
+  /// working link. One outstanding request per user: a new request replaces
+  /// the old token, and using it clears both columns. See lib/password-reset.ts.
+  resetTokenHash      String?   @unique
+  resetTokenExpiresAt DateTime?
 
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt

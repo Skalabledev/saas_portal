@@ -2,6 +2,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import {
   SESSION_COOKIE,
   SESSION_MAX_AGE,
@@ -9,8 +10,22 @@ import {
   sessionCookieOptions,
   verifySessionToken,
 } from "@/lib/auth";
+import { sendMail } from "@/lib/mail";
+import {
+  RESET_PATH,
+  beginPasswordReset,
+  completePasswordReset,
+  passwordRecoveryEnabled,
+  resetEmail,
+  resetLink,
+} from "@/lib/password-reset";
 import { resolveReturnUrl } from "@/lib/return-url";
-import { authenticate, currentPrincipal, type Principal } from "@/lib/users";
+import {
+  authenticate,
+  currentPrincipal,
+  passwordProblem,
+  type Principal,
+} from "@/lib/users";
 
 // Per-process, in-memory throttle. Next may run several workers, so this is a
 // speed bump rather than a guarantee -- enough to make online guessing of a
@@ -19,7 +34,7 @@ const attempts = new Map<string, { count: number; first: number }>();
 const WINDOW_MS = 15 * 60_000;
 const MAX_ATTEMPTS = 10;
 
-function throttled(key: string): boolean {
+function throttled(key: string, max = MAX_ATTEMPTS): boolean {
   const now = Date.now();
   const rec = attempts.get(key);
   if (!rec || now - rec.first > WINDOW_MS) {
@@ -27,7 +42,7 @@ function throttled(key: string): boolean {
     return false;
   }
   rec.count += 1;
-  return rec.count > MAX_ATTEMPTS;
+  return rec.count > max;
 }
 
 export async function login(formData: FormData) {
@@ -73,6 +88,80 @@ export async function login(formData: FormData) {
   );
 
   redirect(safeNext);
+}
+
+// --- password recovery -------------------------------------------------------
+
+// The request form is unauthenticated and makes the server send mail, so it
+// gets a tighter budget than the login: a few per address, and a cap on the
+// total so a scripted run cannot turn the estate's mailbox into a spam source.
+const RESET_PER_IDENTIFIER = 3;
+const RESET_TOTAL = 20;
+
+export async function requestPasswordReset(formData: FormData) {
+  const identifier = String(formData.get("identifier") ?? "");
+
+  // The page hides the form in this state, so this is a stale tab or a
+  // hand-built request. Say why rather than pretending to send.
+  if (!passwordRecoveryEnabled()) redirect("/forgot-password?error=off");
+
+  const key = identifier.trim().toLowerCase();
+  if (throttled("reset", RESET_TOTAL) || throttled(`reset:${key}`, RESET_PER_IDENTIFIER)) {
+    redirect("/forgot-password?error=throttled");
+  }
+
+  const reset = await beginPasswordReset(identifier);
+
+  // The response is the same whether or not an account matched -- the page
+  // says "if there is an account, mail is on its way" -- and the send happens
+  // after the response goes out, so a matched account does not take an SMTP
+  // round trip longer than an unmatched one. Delivery failures land in the
+  // server log; telling the visitor would tell them the account exists.
+  if (reset) {
+    const link = resetLink(reset.token);
+    if (link) {
+      after(async () => {
+        try {
+          await sendMail({
+            to: reset.email,
+            ...resetEmail({ username: reset.username, link }),
+          });
+        } catch (error) {
+          console.error(
+            `password reset: could not email ${reset.username}:`,
+            error instanceof Error ? error.message : error,
+          );
+        }
+      });
+    }
+  }
+
+  redirect("/forgot-password?sent=1");
+}
+
+export async function resetPassword(formData: FormData) {
+  const token = String(formData.get("token") ?? "");
+  const password = String(formData.get("password") ?? "");
+  const confirm = String(formData.get("confirm") ?? "");
+
+  const back = (error: string): never =>
+    redirect(
+      `${RESET_PATH}?token=${encodeURIComponent(token)}&error=${encodeURIComponent(error)}`,
+    );
+
+  // Same rule as an admin setting it in /users, from the same place.
+  const problem = passwordProblem(password);
+  if (problem) back(problem);
+  if (password !== confirm) back("The two passwords do not match.");
+
+  // The page already checked the token when it rendered the form, but that
+  // was then: it may have expired, been replaced by a newer request, or been
+  // used from another tab since. This is the check that counts.
+  if (!(await completePasswordReset(token, password))) {
+    redirect(`${RESET_PATH}?error=expired`);
+  }
+
+  redirect("/login?reset=done");
 }
 
 export async function logout() {
