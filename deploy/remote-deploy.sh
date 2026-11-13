@@ -27,8 +27,11 @@ if [ -n "${DATABASE_URL:-}" ]; then
   mkdir -p "${SHARED}/backups"
   # Losing the accounts means nobody can sign in to anything, and the break-glass
   # admin is the only way back. A dump costs a second; take it every time.
-  pg_dump --no-owner --format=custom \
-    --file "${SHARED}/backups/pre-${SHA}.dump" "${DATABASE_URL}"
+  # 0600: it holds every password hash. umask in a subshell so nothing else
+  # in this script (releases, symlinks) changes mode.
+  ( umask 077
+    pg_dump --no-owner --format=custom \
+      --file "${SHARED}/backups/pre-${SHA}.dump" "${DATABASE_URL}" )
   ls -1t "${SHARED}/backups"/pre-*.dump 2>/dev/null | tail -n +11 | xargs -r rm --
 
   # Migrate before the swap. The CLI is not self-contained -- it needs
