@@ -26,12 +26,20 @@ set -a; . "${SHARED}/env"; set +a
 if [ -n "${DATABASE_URL:-}" ]; then
   mkdir -p "${SHARED}/backups"
   # Losing the accounts means nobody can sign in to anything, and the break-glass
-  # admin is the only way back. A dump costs a second; take it every time.
-  # 0600: it holds every password hash. umask in a subshell so nothing else
-  # in this script (releases, symlinks) changes mode.
-  ( umask 077
-    pg_dump --no-owner --format=custom \
-      --file "${SHARED}/backups/pre-${SHA}.dump" "${DATABASE_URL}" )
+  # admin is the only way back. A dump costs a second; take one per new sha.
+  # One per sha: a redeploy of the same sha would dump the already-migrated
+  # database over the one taken before its migrations, so keep the first.
+  # Written aside and renamed on success, so a failed dump never stands in
+  # for one. 0600: it holds every password hash; umask in a subshell so
+  # nothing else in this script (releases, symlinks) changes mode.
+  dump="${SHARED}/backups/pre-${SHA}.dump"
+  if [ -e "${dump}" ]; then
+    echo "keeping existing ${dump} (taken before ${SHA}'s first deploy)"
+  else
+    ( umask 077
+      pg_dump --no-owner --format=custom --file "${dump}.partial" "${DATABASE_URL}"
+      mv -- "${dump}.partial" "${dump}" )
+  fi
   ls -1t "${SHARED}/backups"/pre-*.dump 2>/dev/null | tail -n +11 | xargs -r rm --
 
   # Migrate before the swap. The CLI is not self-contained -- it needs

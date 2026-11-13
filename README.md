@@ -377,8 +377,13 @@ cover is a whole-cluster restore that leaves the CRM alone — that is below.
 
 The pre-migration dumps are a short-term safety net for a bad migration, not
 a backup: they are only taken when something is deployed, they sit on the
-same disk, and they predate whatever changed since that deploy. Dumps taken
-before 0600 was enforced are 0664; tighten them once with
+same disk, and they predate whatever changed since that deploy. One per sha:
+redeploying a sha whose `pre-<sha>.dump` is still there keeps that file — the
+first deploy's, taken before its migrations — rather than dumping the
+already-migrated database over it, and says so in the deploy log. A dump is
+written to `pre-<sha>.dump.partial` and renamed only once `pg_dump` succeeded,
+so a failed dump never stands in for a good one. Dumps taken before 0600 was
+enforced are 0664, and a kept file keeps its mode; tighten them once with
 `chmod 600 /srv/saas/shared/backups/pre-*.dump`.
 
 Both hold every account's email and password hash (scrypt), and the cluster
@@ -390,62 +395,107 @@ copy like the database itself.
 contain it — in its globals section, with `DROP ROLE IF EXISTS` for *every*
 role, `client_manager` included, in front — so never replay the head of a
 cluster dump to restore the portal. The role normally still exists with the
-password in `shared/env`, and that is all the restore needs. If it is gone or
-its password no longer matches, recreate just that role from the dump
-(`$DUMP` as in step 0 below), before restoring:
+password in `shared/env`, and that is all a restore needs; step 2b below
+covers the case where it does not.
+
+#### Before and after either restore
+
+Two things must not run meanwhile. A deploy: do not merge to `main` until you
+are done (it migrates and restarts `saas-web`). The CRM's nightly dump: it
+connects to every database, which blocks the rename below — pause it.
 
 ```bash
-sudo -u postgres bash -c "gunzip -c '$DUMP' | grep -E '^(CREATE|ALTER) ROLE saas_portal[ ;]'"
-#   CREATE ROLE saas_portal;
-#   ALTER ROLE saas_portal WITH ... LOGIN ... PASSWORD 'SCRAM-SHA-256$...';
-# Run those two lines (CREATE only if the role is missing) with
-# sudo -u postgres psql -X -d postgres — or skip them and set the password
-# that is in shared/env: ALTER ROLE saas_portal PASSWORD '...';
+sudo systemctl stop client-manager-backup.timer client-manager-backup.service
+
+# The name the live database is moved aside to: unique, so a leftover from an
+# earlier attempt is never taken for this one. Keep this shell open: the last
+# step and "Undo" use $PRE.
+PRE=saas_portal_pre_restore_$(date -u +%Y%m%d_%H%M%S)
+
+# Leftovers from earlier attempts. Normally none; if there are, find out what
+# they hold before going on — and never drop one blindly.
+sudo -u postgres psql -X -tA -d postgres -c "SELECT datname FROM pg_database WHERE datname LIKE 'saas_portal_pre_restore%';"
 ```
+
+Both procedures, and "Undo", end with
+`sudo systemctl start client-manager-backup.timer`. The timer is
+`Persistent=true`: if 03:15 went by while it was stopped, the missed dump runs
+as soon as it starts again.
 
 #### Restore only `saas_portal` from a nightly cluster dump
 
 Do not replay the whole file: it drops and recreates every database and role
 in the cluster, the CRM's included. Instead cut out the `saas_portal` section
 — `pg_dumpall` writes one section per database, opening with
-`-- Database "<name>" dump`; the `DROP DATABASE` and `DROP`/`CREATE ROLE`
-statements all sit in the file's head, outside it — and replay only that. The live database is renamed aside rather than dropped, so
-undoing the restore is a rename. The CRM keeps running throughout.
-
-Do it away from 03:15–03:30 (the nightly dump connects to every database,
-which blocks the rename) and do not merge to `main` meanwhile (a deploy
-migrates and restarts `saas-web`).
+`-- Database "<name>" dump` — and replay only that. With `--clean`, every
+`DROP`/`CREATE ROLE` and the `DROP DATABASE` of every ordinary database sit in
+the file's head, outside any section; only `template1` and `postgres` carry a
+`DROP DATABASE` inside their own sections, and neither is the one cut out.
+The live database is renamed aside rather than dropped, so undoing the restore
+is a rename. The CRM keeps running throughout.
 
 ```bash
-# 0. Pick a dump. Step 1 copies what it needs out of it, so the nightly
-#    rotation deleting the file later does not matter.
+# 0. A private working directory (only postgres reads it: what goes in holds
+#    every password hash), then pick a dump. Step 1 copies what it needs out
+#    of it, so the nightly rotation deleting the file later does not matter.
+WORK=$(sudo -u postgres mktemp -d /var/lib/postgresql/saas-restore.XXXXXX)
 sudo ls -1t /var/backups/client-manager/
 DUMP=/var/backups/client-manager/client-manager-<stamp>.sql.gz
 sudo -u postgres gzip -t "$DUMP" && echo ok
 
-# 1. Cut out the saas_portal section, into a directory only postgres reads.
-WORK=$(sudo -u postgres mktemp -d /var/lib/postgresql/saas-restore.XXXXXX)
+# 1. Cut out the saas_portal section. Lines inside COPY data are skipped when
+#    looking for section headers, so a row that happens to read like one
+#    cannot move the cut.
 sudo -u postgres bash -s -- "$DUMP" "$WORK/saas_portal.sql" <<'EOF'
 set -euo pipefail
 gunzip -c "$1" | awk '
-  /^-- Database ".*" dump$/ { keep = ($0 == "-- Database \"saas_portal\" dump") }
-  /^-- PostgreSQL database cluster dump complete$/ { keep = 0 }
-  keep' > "$2"
+  !c && /^-- Database ".*" dump$/ { keep = ($0 == "-- Database \"saas_portal\" dump") }
+  !c && /^-- PostgreSQL database cluster dump complete$/ { keep = 0 }
+  keep { print }
+  !c && /^COPY .* FROM stdin;$/ { c = 1; next }
+  c && /^\\\.$/ { c = 0 }' > "$2"
 EOF
 
-# 2. Check the cut: it must be complete, create saas_portal and nothing else,
-#    and touch no role.
-sudo -u postgres grep -E '^(CREATE|ALTER|DROP) (DATABASE|ROLE)|^\\connect|^-- PostgreSQL database dump complete' "$WORK/saas_portal.sql"
-#    Expect exactly these (SET lines only for settings that existed; an
-#    `ALTER ROLE ... IN DATABASE saas_portal SET` would be a per-database
-#    setting, fine too):
+# 2. Check the cut: one complete section, which creates saas_portal and
+#    nothing else, and creates or drops no role.
+sudo -u postgres bash -s -- "$WORK/saas_portal.sql" <<'EOF'
+f=$1; ok=1
+grep -E '^(CREATE|ALTER|DROP) (DATABASE|ROLE)|^\\connect' "$f"
+key=$(awk 'NF && !/^--/ { if ($1 == "\\restrict") print $2; exit }' "$f")
+[ -n "$key" ] || { echo "FAIL: the section does not open with \\restrict"; ok=; }
+last=$(awk 'NF && !/^--/ { l = $0 } END { print l }' "$f")
+[ -n "$key" ] && [ "$last" = "\\unrestrict $key" ] || { echo "FAIL: the section does not close with its \\unrestrict"; ok=; }
+[ "$(grep -c '^-- PostgreSQL database dump complete$' "$f")" = 1 ] || { echo "FAIL: not exactly one 'dump complete' line"; ok=; }
+[ "$(grep -c '^CREATE DATABASE ' "$f")" = 1 ] || { echo "FAIL: not exactly one CREATE DATABASE"; ok=; }
+grep -qE '^(CREATE|DROP) ROLE |^DROP DATABASE ' "$f" && { echo "FAIL: role or DROP DATABASE statement in the cut"; ok=; }
+grep -E '^\\connect' "$f" | grep -qvx '\\connect saas_portal' && { echo "FAIL: connects to another database"; ok=; }
+[ -n "$ok" ] && echo "section OK" || echo "STOP: do not replay this file"
+EOF
+#    Expect "section OK", after these lines:
 #      CREATE DATABASE saas_portal WITH TEMPLATE = template0 ...;
 #      ALTER DATABASE saas_portal OWNER TO saas_portal;
 #      \connect saas_portal
-#      ALTER DATABASE saas_portal SET ...;
+#    and, only if the database had settings of its own, also
+#      ALTER DATABASE saas_portal SET ...;      (or ALTER ROLE ... IN DATABASE saas_portal SET ...)
 #      \connect saas_portal
-#      -- PostgreSQL database dump complete
-#    Nothing at all: that dump predates saas_portal; pick another.
+#    Empty output and FAILs: that dump predates saas_portal; pick another.
+
+# 2b. Only if the role saas_portal is missing or its password no longer
+#     matches shared/env: take just its lines from the same dump. Through a
+#     file in $WORK, so the hash never lands in a shell history.
+sudo -u postgres bash -s -- "$DUMP" "$WORK/role.sql" <<'EOF'
+gunzip -c "$1" | grep -E '^(CREATE ROLE saas_portal;|ALTER ROLE saas_portal WITH )' > "$2"
+EOF
+sudo -u postgres cut -c1-60 "$WORK/role.sql"
+#     Expect two lines, CREATE ROLE saas_portal; and ALTER ROLE saas_portal
+#     WITH ... PASSWORD .... (A broader grep for "ROLE saas_portal" also
+#     finds ALTER ROLE ... SET and ALTER ROLE ... IN DATABASE ... SET lines:
+#     those are settings, the section replays its own.) The CREATE fails
+#     harmlessly if the role exists; the ALTER resets the password to the
+#     dump's, which must be the one in shared/env.
+sudo -u postgres psql -X -d postgres -f "$WORK/role.sql"
+#     Or keep the role and give it the password from shared/env: run
+#     `sudo -u postgres psql -X -d postgres`, then `\password saas_portal`.
 
 # 3. Stop the portal and cut what is still connected to saas_portal — and
 #    only to it.
@@ -453,16 +503,17 @@ sudo systemctl stop saas-web
 sudo -u postgres psql -X -d postgres -c "SELECT pid, usename, pg_terminate_backend(pid)
   FROM pg_stat_activity WHERE datname = 'saas_portal' AND pid <> pg_backend_pid();"
 
-# 4. Move the live database aside: this is the undo.
-#    "is being accessed by other users": repeat step 3, then this.
-sudo -u postgres psql -X -d postgres -c 'ALTER DATABASE saas_portal RENAME TO saas_portal_pre_restore;'
+# 4. Move the live database aside to $PRE (that is the undo), then replay the
+#    section. Chained: the rename fails, and nothing else runs, if $PRE is
+#    empty or already exists, or if someone is still connected ("is being
+#    accessed by other users": repeat step 3, then this). The section creates
+#    and drops no role, so ON_ERROR_STOP can be on: any error is real and
+#    stops the replay there (then see "Undo"). A few empty `set_config` rows
+#    are normal.
+sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres -c "ALTER DATABASE saas_portal RENAME TO \"$PRE\";" \
+  && sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d postgres -f "$WORK/saas_portal.sql"
 
-# 5. Replay the section. Unlike the whole file it creates or drops no role,
-#    so ON_ERROR_STOP can be on: any error is real and stops the replay
-#    there (then see "Undo"). A few empty `set_config` rows are normal.
-sudo -u postgres psql -X -q -v ON_ERROR_STOP=1 -d postgres -f "$WORK/saas_portal.sql"
-
-# 6. Check the data, and that the schema is not behind the code.
+# 5. Check the data, and that the schema is not behind the code.
 sudo -u postgres psql -X -d saas_portal -c 'SELECT username, email, "isAdmin", "isActive" FROM "User" ORDER BY username;'
 sudo -u postgres psql -X -d saas_portal -c 'SELECT migration_name FROM _prisma_migrations ORDER BY migration_name;'
 ls /srv/saas/migrator/prisma/migrations/
@@ -471,65 +522,86 @@ ls /srv/saas/migrator/prisma/migrations/
 ( set -a; . /srv/saas/shared/env; set +a
   cd /srv/saas/migrator && node node_modules/prisma/build/index.js migrate deploy )
 
-# 7. Restart and smoke-test (200), then sign in with an account you know.
+# 6. Restart and smoke-test (200), then sign in with an account you know.
 sudo systemctl start saas-web
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3002/login
 
-# 8. Once satisfied: drop the old copy (until then the nightly dump carries
-#    it too) and the extracted section.
-sudo -u postgres psql -X -d postgres -c 'DROP DATABASE saas_portal_pre_restore;'
-sudo rm -rf -- "$WORK"
+# 7. Once satisfied: drop the old copy (as long as it exists, the nightly
+#    dump carries it too), delete the working directory — clear-text hashes,
+#    and the decrypted dump if it came from off the box — and turn the
+#    nightly dump back on.
+sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres -c "DROP DATABASE \"$PRE\";"
+sudo -u postgres find /var/lib/postgresql -maxdepth 1 -name 'saas-restore.*' -exec rm -rf -- {} +
+sudo systemctl start client-manager-backup.timer
 ```
 
-**Undo** (any time before step 8's `DROP`): put the old database back.
+**Undo** (any time before step 7's `DROP`): put the old database back. It
+acts only if `$PRE` names a database that exists; lost the shell, set `PRE`
+again from the leftover list in "Before and after".
 
 ```bash
-sudo systemctl stop saas-web
-sudo -u postgres psql -X -d postgres -c "SELECT pg_terminate_backend(pid)
-  FROM pg_stat_activity WHERE datname = 'saas_portal' AND pid <> pg_backend_pid();"
-sudo -u postgres psql -X -d postgres -c 'DROP DATABASE IF EXISTS saas_portal;'
-sudo -u postgres psql -X -d postgres -c 'ALTER DATABASE saas_portal_pre_restore RENAME TO saas_portal;'
-sudo systemctl start saas-web
+if sudo -u postgres psql -X -tA -d postgres -c "SELECT 1 FROM pg_database WHERE datname = '$PRE';" | grep -qx 1; then
+  sudo systemctl stop saas-web
+  sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres -c 'DROP DATABASE IF EXISTS saas_portal WITH (FORCE);' \
+    && sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres -c "ALTER DATABASE \"$PRE\" RENAME TO saas_portal;" \
+    && sudo systemctl start saas-web
+else
+  echo "no database named '$PRE': nothing undone"
+fi
+sudo -u postgres find /var/lib/postgresql -maxdepth 1 -name 'saas-restore.*' -exec rm -rf -- {} +
+sudo systemctl start client-manager-backup.timer
 ```
 
 From an off-box copy: decrypt it as the CRM's `DEPLOYMENT.md` section 7
-shows, put it on the server as
-`sudo install -o postgres -g postgres -m 600 <file>.sql.gz /var/lib/postgresql/`,
-and use that path as `$DUMP`.
+shows, copy it to the server, and after step 0's `mktemp` put it in the
+working directory instead of picking a local dump — so step 7 deletes it:
+
+```bash
+sudo install -o postgres -g postgres -m 600 ~/client-manager-<stamp>.sql.gz "$WORK/"
+rm -- ~/client-manager-<stamp>.sql.gz          # and the copy where you decrypted it
+DUMP=$WORK/client-manager-<stamp>.sql.gz
+```
 
 #### Restore from a pre-migration dump
 
 `pre-<sha>.dump` is the database as it was just *before* `<sha>` was deployed,
 so its schema is the previous release's. Either roll the code back to that
 release as well ("Rollback" above), or stay on the current code and re-run
-`migrate deploy` after the restore (step 6 above). Same rename-aside approach,
-into an empty database the restore fills:
+`migrate deploy` after the restore (step 5 above). First "Before and after"
+(which sets `$PRE`); the same rename-aside approach follows, into an empty
+database the restore fills. If the role is missing, recreate it first (step
+2b above, from a cluster dump).
 
 ```bash
 ls -1t /srv/saas/shared/backups/
 FILE=/srv/saas/shared/backups/pre-<sha>.dump
 
 sudo systemctl stop saas-web
-sudo -u postgres psql -X -d postgres -c "SELECT pg_terminate_backend(pid)
+sudo -u postgres psql -X -d postgres -c "SELECT pid, usename, pg_terminate_backend(pid)
   FROM pg_stat_activity WHERE datname = 'saas_portal' AND pid <> pg_backend_pid();"
-sudo -u postgres psql -X -d postgres -c 'ALTER DATABASE saas_portal RENAME TO saas_portal_pre_restore;'
-sudo -u postgres psql -X -d postgres -c 'CREATE DATABASE saas_portal OWNER saas_portal;'
 
-# As the saas_portal role (DATABASE_URL), so it owns what is created.
-# --single-transaction: an error leaves the new database empty, not half-full.
-( set -a; . /srv/saas/shared/env; set +a
-  pg_restore --no-owner --single-transaction --exit-on-error -d "$DATABASE_URL" "$FILE" )
+# Chained as in step 4 above. pg_restore runs as the saas_portal role
+# (DATABASE_URL), so it owns what is created; --single-transaction: an error
+# leaves the new database empty, not half-full (then see "Undo").
+sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres -c "ALTER DATABASE saas_portal RENAME TO \"$PRE\";" \
+  && sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE saas_portal OWNER saas_portal;' \
+  && ( set -a; . /srv/saas/shared/env; set +a
+       pg_restore --no-owner --single-transaction --exit-on-error -d "$DATABASE_URL" "$FILE" )
 
 sudo -u postgres psql -X -d saas_portal -c 'SELECT username, email, "isAdmin", "isActive" FROM "User" ORDER BY username;'
 sudo systemctl start saas-web
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3002/login
+
 # Once satisfied:
-sudo -u postgres psql -X -d postgres -c 'DROP DATABASE saas_portal_pre_restore;'
+sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres -c "DROP DATABASE \"$PRE\";"
+sudo systemctl start client-manager-backup.timer
 ```
 
-Undo is the same as above. A pre-migration dump carries no database-level
-settings (`ALTER DATABASE ... SET`); the portal sets none.
+"Undo" above works the same here. A pre-migration dump carries no
+database-level settings (`ALTER DATABASE ... SET`); the portal sets none.
 
 Both procedures were rehearsed against Postgres 18 in throwaway containers —
 a cluster holding a stand-in CRM database and role next to `saas_portal`, the
-CRM left untouched — not on the VPS.
+CRM left untouched, a leftover `saas_portal_pre_restore_*` database present,
+and a COPY row in each database that reads like a section header — not on the
+VPS.
