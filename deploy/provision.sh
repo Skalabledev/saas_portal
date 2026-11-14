@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # One-time VPS setup for the saas portal. Run ON THE VPS as `ubuntu`.
 #
-#   DOMAIN=saas.skalable.fr DEPLOY_PUBKEY="ssh-ed25519 AAAA... deploy" bash provision.sh
+#   DOMAIN=saas.skalable.fr DEPLOY_PUBKEY="ssh-ed25519 AAAA... deploy" bash ~/saas-deploy/provision.sh
+#
+# from a fresh copy of deploy/ in ubuntu's home (README.md, "First-time
+# setup"), never from a directory someone else could write to.
 #
 # Idempotent: safe to re-run. Does NOT touch skalable-web.service,
 # communication-web.service, or their nginx sites.
@@ -16,7 +19,26 @@ SERVICE=saas-web
 APP_USER=ubuntu
 DOMAIN="${DOMAIN:-}"
 DEPLOY_PUBKEY="${DEPLOY_PUBKEY:-}"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+
+# Written into the nginx config as root through sed: a hostname only.
+if [ -n "${DOMAIN}" ] && ! [[ "${DOMAIN}" =~ ^[a-z0-9.-]+$ ]]; then
+  echo "DOMAIN must be a plain lower-case hostname, got: ${DOMAIN}" >&2
+  exit 1
+fi
+# What is installed as root comes from this directory: it must be
+# ${APP_USER}'s and writable by nobody else. A directory another user made
+# first (say under /tmp), or a group- or world-writable one, could have its
+# files swapped under this script.
+here_stat="$(stat -c '%U %a' -- "${HERE}")"
+here_owner="${here_stat% *}"
+here_mode="${here_stat#* }"
+if [ "${here_owner}" != "${APP_USER}" ] || (( 8#${here_mode} & 8#022 )); then
+  echo "refusing to run from ${HERE}: owned by ${here_owner}, mode ${here_mode}" >&2
+  echo "(expected ${APP_USER}'s, not group- or world-writable). Copy deploy/ afresh:" >&2
+  echo "  rm -rf ~/saas-deploy; scp -r deploy ubuntu@<host>:~/saas-deploy" >&2
+  exit 1
+fi
 
 # What lands as root -- the unit, the sudoers rule, the settings file -- is
 # first written into a directory only root can read (sudo mktemp -d: root,
@@ -41,6 +63,7 @@ stage() {
   as_app cat -- "${src}" | sudo tee "${STAGE}/$1" >/dev/null
 }
 stage saas-web.service
+stage nginx-saas.conf
 
 echo "==> directories"
 sudo mkdir -p "${ROOT}"
@@ -222,7 +245,7 @@ if [ -L "${OLD_ENV}" ]; then
 elif [ -f "${OLD_ENV}" ]; then
   if ! as_app cat -- "${OLD_ENV}" | sudo cmp -s - "${ENV_FILE}"; then
     echo "    NOTE: ${OLD_ENV} differs from ${ENV_FILE}, which is the one in use."
-    echo "    Compare before deleting the old one: sudo diff ${OLD_ENV}.migrated-* ${ENV_FILE}"
+    echo "    Compare before deleting the old one: diff ${OLD_ENV}.migrated-* ${ENV_FILE}"
   fi
   retired="${OLD_ENV}.migrated-$(date -u +%Y%m%dT%H%M%SZ)"
   as_app mv -- "${OLD_ENV}" "${retired}"
@@ -243,7 +266,7 @@ if [ -z "${DOMAIN}" ]; then
 elif ! sudo test -d "/etc/letsencrypt/live/${DOMAIN}"; then
   echo "    no certificate for ${DOMAIN} yet, skipping -- see README.md, 'TLS ordering'"
 else
-  sed "s/__DOMAIN__/${DOMAIN}/g" "${HERE}/nginx-saas.conf" \
+  sudo sed "s/__DOMAIN__/${DOMAIN}/g" "${STAGE}/nginx-saas.conf" \
     | sudo tee /etc/nginx/sites-available/saas >/dev/null
   sudo ln -sfn /etc/nginx/sites-available/saas /etc/nginx/sites-enabled/
   sudo nginx -t && sudo systemctl reload nginx

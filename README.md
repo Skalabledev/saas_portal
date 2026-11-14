@@ -310,12 +310,15 @@ successful build — so a red run there means missing secrets, not broken code.
 ### First-time setup
 
 ```bash
-scp -r deploy ubuntu@51.68.220.148:/tmp/saas-deploy
+# A fresh copy every time: scp -r into an existing directory would nest it
+# (~/saas-deploy/deploy/) and the OLD provision.sh would run.
+ssh ubuntu@51.68.220.148 'rm -rf ~/saas-deploy'
+scp -r deploy ubuntu@51.68.220.148:~/saas-deploy
 ssh ubuntu@51.68.220.148
 
 DOMAIN=saas.skalable.fr \
 DEPLOY_PUBKEY="$(cat ~/.ssh/communication_deploy.pub)" \
-  bash /tmp/saas-deploy/provision.sh
+  bash ~/saas-deploy/provision.sh
 ```
 
 Then fill in `/etc/saas/env` — every `CHANGE_ME` — with `sudoedit
@@ -351,7 +354,12 @@ choose what systemd reads.
    otherwise (it says so: `note: /etc/saas/env missing, reading ...`), so it
    works on the box as it is.
 2. **Then copy `deploy/` over and re-run `provision.sh`** (as in "First-time
-   setup"). Not while a deploy runs. On its first run since the change it:
+   setup": a fresh `~/saas-deploy`, never `/tmp`). Not while a deploy runs.
+   **Communication's `provision.sh` must have been re-run with its own move
+   to `/etc` first**: `/etc/saas/env` is group `ubuntu`, and only that
+   version of `communication-backup.service` hides `/etc/saas` from
+   `comm-backup`, which runs with the `ubuntu` group. On its first run since
+   the change it:
    - refuses, and installs nothing, if `/srv/saas/shared/env` is a link, a
      hard link or anything but a plain file owned by `ubuntu`;
    - copies it byte for byte into `/etc/saas/env` (read with `ubuntu`'s
