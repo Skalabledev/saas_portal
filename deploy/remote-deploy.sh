@@ -21,7 +21,18 @@ PREVIOUS="$(readlink -f "${REMOTE_ROOT}/current" 2>/dev/null || true)"
 # pg_dump and the Prisma CLI, both of which read DATABASE_URL from the
 # environment. Note the scrypt hash uses ':' separators precisely so that
 # sourcing this file cannot mangle it.
-set -a; . "${SHARED}/env"; set +a
+# /etc/saas/env (root:ubuntu 0640) once provision.sh has moved it there; until
+# then, the old ${SHARED}/env. Present but unreadable fails here, on purpose:
+# never fall back to a stale copy.
+ENV_FILE=/etc/saas/env
+if [ ! -e "${ENV_FILE}" ] && [ ! -L "${ENV_FILE}" ]; then
+  ENV_FILE="${SHARED}/env"
+  echo "note: /etc/saas/env missing, reading ${ENV_FILE} -- re-run deploy/provision.sh (README.md, 'Settings file')"
+fi
+set -a
+# shellcheck source=/dev/null
+. "${ENV_FILE}"
+set +a
 
 if [ -n "${DATABASE_URL:-}" ]; then
   mkdir -p "${SHARED}/backups"
@@ -47,7 +58,7 @@ if [ -n "${DATABASE_URL:-}" ]; then
   # ships a minimal tree for it.
   ( cd "${REMOTE_ROOT}/migrator" && node node_modules/prisma/build/index.js migrate deploy )
 else
-  echo "DATABASE_URL is not set in ${SHARED}/env -- skipping backup and migrate" >&2
+  echo "DATABASE_URL is not set in ${ENV_FILE} -- skipping backup and migrate" >&2
 fi
 
 ln -sfn "${RELEASE}" "${REMOTE_ROOT}/current"

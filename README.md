@@ -71,10 +71,10 @@ launcher that silently omits half the estate is worse than one that admits a
 tool is not up yet.
 
 URLs resolve at request time, not build time, so switching a tool on is an edit
-to `/srv/saas/shared/env` plus a restart — no rebuild, no deploy:
+to `/etc/saas/env` plus a restart — no rebuild, no deploy:
 
 ```bash
-sudo -u ubuntu nano /srv/saas/shared/env   # TOOL_CLIENTS_URL=https://...
+sudoedit /etc/saas/env                     # TOOL_CLIENTS_URL=https://...
 sudo systemctl restart saas-web
 ```
 
@@ -146,7 +146,7 @@ misconfigured or revoked.
    consent screen can stay in *Testing* with your accounts listed as test
    users — nothing here needs verification, because the only scopes are
    `openid email`.
-2. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `/srv/saas/shared/env`
+2. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `/etc/saas/env`
    (or `.env` locally) and restart.
 3. Give each account an **email** in `/users`. That is the whole access
    control: any Google account can complete the OAuth dance, and the email on
@@ -188,7 +188,7 @@ thing whether or not anything matched, and the mail goes out after the
 response, so neither the wording nor the timing tells anyone which usernames
 exist.
 
-1. Set `MAIL_ADDRESS` and `MAIL_PASSWORD` in `/srv/saas/shared/env` (or `.env`
+1. Set `MAIL_ADDRESS` and `MAIL_PASSWORD` in `/etc/saas/env` (or `.env`
    locally) and restart. They are the estate's OVH mailbox, the same variables
    the CRM sends with; `MAIL_FROM_NAME`, `MAIL_USER` and `MAIL_SMTP_*` are
    optional overrides, defaulting to `ssl0.ovh.net:465`. `APP_BASE_URL` must
@@ -272,7 +272,7 @@ Deploys to the shared VPS on every push to `main`, via
 | Live URL | https://saas.skalable.fr |
 | Service | `saas-web.service` on **127.0.0.1:3002** |
 | Release root | `/srv/saas/releases/<sha>`, symlinked as `current` |
-| Config | `/srv/saas/shared/env` |
+| Config | `/etc/saas/env` (root:ubuntu 0640, `sudoedit`; "Settings file" below) |
 
 Ports on the box: 3000 is `skalable-web` (skalable.fr), 3001 is
 `communication-web` (comm.skalable.fr), 3002 is this. Nothing here touches the
@@ -310,16 +310,110 @@ successful build — so a red run there means missing secrets, not broken code.
 ### First-time setup
 
 ```bash
-scp -r deploy ubuntu@51.68.220.148:/tmp/saas-deploy
+# A fresh copy every time: scp -r into an existing directory would nest it
+# (~/saas-deploy/deploy/) and the OLD provision.sh would run.
+ssh ubuntu@51.68.220.148 'rm -rf ~/saas-deploy'
+scp -r deploy ubuntu@51.68.220.148:~/saas-deploy
 ssh ubuntu@51.68.220.148
 
 DOMAIN=saas.skalable.fr \
 DEPLOY_PUBKEY="$(cat ~/.ssh/communication_deploy.pub)" \
-  bash /tmp/saas-deploy/provision.sh
+  bash ~/saas-deploy/provision.sh
 ```
 
-Then fill in `/srv/saas/shared/env` — every `CHANGE_ME`. Generate the AUTH_*
-block with `npx tsx scripts/auth-credentials.ts` on your machine and paste it.
+Then fill in `/etc/saas/env` — every `CHANGE_ME` — with `sudoedit
+/etc/saas/env`. Generate the AUTH_* block with `npx tsx
+scripts/auth-credentials.ts` on your machine and paste it.
+
+`provision.sh` is the only thing that installs `saas-web.service` and the
+sudoers rule; a deploy installs neither. Re-run it (copied over as above)
+after changing either.
+
+### Settings file
+
+`/etc/saas/env`: read by `saas-web.service` as an `EnvironmentFile`, and
+sourced by `remote-deploy.sh` (`set -a; .`) for `pg_dump` and the migration.
+`root:ubuntu 0640`, in `/etc/saas` (`root:root 0755`): `ubuntu` — and so the
+deploy — reads it, nobody but root writes it. `provision.sh` re-imposes both
+on every run, and refuses a link there. Edit it with `sudoedit
+/etc/saas/env` (ubuntu's password; the file is written in place, owner and
+mode kept), then `sudo systemctl restart saas-web`.
+
+Why not `/srv/saas/shared/env`, where it used to be: systemd reads an
+`EnvironmentFile` **as root**, before it drops to `User=ubuntu`. In a
+directory `ubuntu` owns, `ubuntu` (any shell as it, the CI deploy key) could
+swap the file for a link to any root-only `KEY=value` or INI file — the
+off-box backup credentials in `/etc/skalable/` — restart the service, and
+read the values back from `/proc/<pid>/environ`. In `/etc/saas` it cannot
+choose what systemd reads.
+
+**Moving an existing box over.** In this order:
+
+1. **Merge to `main` first, let the deploy run.** The new `remote-deploy.sh`
+   reads `/etc/saas/env` when it exists and the old `/srv/saas/shared/env`
+   otherwise (it says so: `note: /etc/saas/env missing, reading ...`), so it
+   works on the box as it is.
+2. **Then copy `deploy/` over and re-run `provision.sh`** (as in "First-time
+   setup": a fresh `~/saas-deploy`, never `/tmp`). Not while a deploy runs.
+   **Communication's `provision.sh` must have been re-run with its own move
+   to `/etc` first**: `/etc/saas/env` is group `ubuntu`, and only that
+   version of `communication-backup.service` hides `/etc/saas` from
+   `comm-backup`, which runs with the `ubuntu` group. On its first run since
+   the change it:
+   - refuses, and installs nothing, if `/srv/saas/shared/env` is a link, a
+     hard link or anything but a plain file owned by `ubuntu`;
+   - copies it byte for byte into `/etc/saas/env` (read with `ubuntu`'s
+     rights, written by root, `root:ubuntu 0640`) and checks the copy;
+   - replaces the sudoers rule (below), installs the unit reading
+     `/etc/saas/env`, reloads systemd and restarts `saas-web` if it runs;
+   - renames the old file to `/srv/saas/shared/env.migrated-<UTC>`, `ubuntu`
+     0600: nothing reads it, it is the rollback. It stays `ubuntu`'s, where
+     it was: it holds nothing `ubuntu` cannot read in `/etc/saas/env`
+     anyway, and putting it back needs no root.
+
+   Re-runs change nothing. A link later planted at the old path is only
+   reported: nothing reads it.
+3. **Check**, then delete the old copy:
+
+```bash
+sudo stat -c '%U:%G %a %n' /etc/saas /etc/saas/env           # root:root 755, root:ubuntu 640
+grep '^EnvironmentFile=' /etc/systemd/system/saas-web.service  # /etc/saas/env
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3002/login   # 200
+sudo cat /etc/sudoers.d/saas-deploy; sudo -l -U ubuntu         # restart saas-web only, no status
+ls -l /srv/saas/shared/env*                                    # only env.migrated-<UTC>
+rm /srv/saas/shared/env.migrated-*                             # once satisfied
+```
+
+Rollback (before deleting the `.migrated-` copy): put the file back, and the
+previous unit — from the previous commit's `deploy/saas-web.service`, or by
+hand:
+
+```bash
+mv /srv/saas/shared/env.migrated-<UTC> /srv/saas/shared/env && chmod 600 /srv/saas/shared/env
+sudo sed -i 's|^EnvironmentFile=/etc/saas/env$|EnvironmentFile=/srv/saas/shared/env|' /etc/systemd/system/saas-web.service
+sudo systemctl daemon-reload && sudo systemctl restart saas-web
+sudo rm /etc/saas/env      # or the new remote-deploy.sh keeps reading it rather than the restored file
+```
+
+**Sudo rule.** `/etc/sudoers.d/saas-deploy` holds exactly
+
+```
+ubuntu ALL=(root) NOPASSWD: /usr/bin/systemctl restart saas-web
+```
+
+— what `remote-deploy.sh` runs (`sudo systemctl restart saas-web`), nothing
+more. It used to allow `systemctl status saas-web` too, which no deploy uses
+and which, run as root, opens a pager a shell is one keystroke away from.
+`provision.sh` writes the rule in a root-only temporary directory, checks it
+with `visudo -c -f` before it lands, and, when a different rule is there,
+shows the diff and saves it to `/root/saas-deploy.bak.<UTC>` (0440, outside
+`sudoers.d`, so never live) before replacing it; then `visudo -c` on the
+whole configuration. Keep a second SSH session open with `sudo -s` while it
+runs. Rollback, from that root shell:
+
+```bash
+install -m 440 -o root -g root /root/saas-deploy.bak.<UTC> /etc/sudoers.d/saas-deploy && visudo -c
+```
 
 ### TLS ordering
 
@@ -395,7 +489,7 @@ copy like the database itself.
 contain it — in its globals section, with `DROP ROLE IF EXISTS` for *every*
 role, `client_manager` included, in front — so never replay the head of a
 cluster dump to restore the portal. The role normally still exists with the
-password in `shared/env`, and that is all a restore needs; step 2b below
+password in `/etc/saas/env`, and that is all a restore needs; step 2b below
 covers the case where it does not.
 
 #### Before and after either restore
@@ -481,7 +575,7 @@ EOF
 #    Empty output and FAILs: that dump predates saas_portal; pick another.
 
 # 2b. Only if the role saas_portal is missing or its password no longer
-#     matches shared/env: take just its lines from the same dump. Through a
+#     matches /etc/saas/env: take just its lines from the same dump. Through a
 #     file in $WORK, so the hash never lands in a shell history.
 sudo -u postgres bash -s -- "$DUMP" "$WORK/role.sql" <<'EOF'
 gunzip -c "$1" | grep -E '^(CREATE ROLE saas_portal;|ALTER ROLE saas_portal WITH )' > "$2"
@@ -492,9 +586,9 @@ sudo -u postgres cut -c1-60 "$WORK/role.sql"
 #     finds ALTER ROLE ... SET and ALTER ROLE ... IN DATABASE ... SET lines:
 #     those are settings, the section replays its own.) The CREATE fails
 #     harmlessly if the role exists; the ALTER resets the password to the
-#     dump's, which must be the one in shared/env.
+#     dump's, which must be the one in /etc/saas/env.
 sudo -u postgres psql -X -d postgres -f "$WORK/role.sql"
-#     Or keep the role and give it the password from shared/env: run
+#     Or keep the role and give it the password from /etc/saas/env: run
 #     `sudo -u postgres psql -X -d postgres`, then `\password saas_portal`.
 
 # 3. Stop the portal and cut what is still connected to saas_portal — and
@@ -519,7 +613,7 @@ sudo -u postgres psql -X -d saas_portal -c 'SELECT migration_name FROM _prisma_m
 ls /srv/saas/migrator/prisma/migrations/
 #    A migration in that directory but not in the table was deployed after
 #    the dump: apply it now, as remote-deploy.sh does.
-( set -a; . /srv/saas/shared/env; set +a
+( set -a; . /etc/saas/env; set +a
   cd /srv/saas/migrator && node node_modules/prisma/build/index.js migrate deploy )
 
 # 6. Restart and smoke-test (200), then sign in with an account you know.
@@ -585,7 +679,7 @@ sudo -u postgres psql -X -d postgres -c "SELECT pid, usename, pg_terminate_backe
 # leaves the new database empty, not half-full (then see "Undo").
 sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres -c "ALTER DATABASE saas_portal RENAME TO \"$PRE\";" \
   && sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d postgres -c 'CREATE DATABASE saas_portal OWNER saas_portal;' \
-  && ( set -a; . /srv/saas/shared/env; set +a
+  && ( set -a; . /etc/saas/env; set +a
        pg_restore --no-owner --single-transaction --exit-on-error -d "$DATABASE_URL" "$FILE" )
 
 sudo -u postgres psql -X -d saas_portal -c 'SELECT username, email, "isAdmin", "isActive" FROM "User" ORDER BY username;'
